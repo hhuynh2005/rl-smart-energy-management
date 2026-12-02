@@ -1,8 +1,10 @@
 """Double DQN với kiến trúc Dueling bằng PyTorch — phần việc của Lý Đình Sơn.
 
 Thứ tự nên đọc: DDQNConfig -> build_action_grid -> DuelingQNetwork.
-Theo van Hasselt và cộng sự (2015) và Wang và cộng sự (2015); mạng đích cập nhật mềm
-theo mã giả Thuật toán 4 trong báo cáo TH2.
+Khớp mã giả Deep Q-learning with Experience Replay (Mnih và cộng sự, 2015):
+replay memory D, mạng Q(·;θ), mạng đích Q̂(·;θ⁻) gán lại Q̂ = Q mỗi C bước,
+loss bình phương (y_j - Q(φ_j, a_j; θ))². Double (van Hasselt 2015) và Dueling
+(Wang 2015) là tuỳ chọn mở rộng qua cờ ``double`` / ``dueling``.
 """
 
 from copy import deepcopy
@@ -24,7 +26,8 @@ class DDQNConfig:
     hidden_size: int = 256
     learning_rate: float = 1e-4
     gamma: float = 0.99
-    tau: float = 0.005
+    tau: float = 0.005  # chỉ dùng cho soft_update() thủ công; update() dùng Q̂ = Q mỗi C bước
+    target_update_interval: int = 1_000  # C trong mã giả
     batch_size: int = 256
     buffer_size: int = 200_000
     learning_starts: int = 5_000
@@ -32,7 +35,7 @@ class DDQNConfig:
     epsilon_end: float = 0.05
     epsilon_decay_steps: int = 50_000
     grad_clip_norm: float = 10.0
-    double: bool = True
+    double: bool = False  # False: y = r + γ max_a' Q̂(φ', a'; θ⁻) đúng như mã giả
     dueling: bool = True
 
     def __post_init__(self):
@@ -50,6 +53,8 @@ class DDQNConfig:
             raise ValueError("Cần 0 <= epsilon_end <= epsilon_start <= 1.")
         if self.epsilon_decay_steps < 1:
             raise ValueError("Số bước giảm epsilon phải dương.")
+        if self.target_update_interval < 1:
+            raise ValueError("Chu kỳ C cập nhật mạng đích phải dương.")
 
 
 class LossMetrics(dict):
@@ -107,7 +112,7 @@ class DuelingQNetwork(nn.Module):
 
 
 class ReplayBuffer:
-    """Bộ nhớ vòng lưu chỉ số hành động k (không lưu lệnh liên tục)."""
+    """Replay memory D dung lượng N; lưu (φ_t, a_t, r_t, φ_{t+1}) với a_t là chỉ số k."""
 
     def __init__(self, config, seed=0):
         self.capacity = config.buffer_size
@@ -121,6 +126,7 @@ class ReplayBuffer:
         self.rng = np.random.default_rng(seed)
 
     def add(self, observation, action_index, reward, next_observation, terminated):
+        """Store transition (φ_t, a_t, r_t, φ_{t+1}) in D."""
         i = self.position
         self.observations[i] = observation
         self.actions[i] = int(action_index)
@@ -135,6 +141,7 @@ class ReplayBuffer:
         self.add(observation, action_index, reward, next_observation, terminated)
 
     def sample(self, batch_size, device):
+        """Sample random minibatch of transitions (φ_j, a_j, r_j, φ_{j+1}) from D."""
         if self.size < batch_size:
             raise ValueError("Replay buffer chưa đủ trải nghiệm để lấy một batch.")
         indices = self.rng.integers(self.size, size=batch_size)
@@ -178,7 +185,10 @@ class DDQNAgent:
         torch.manual_seed(seed)
         if self.device.type == "cuda":
             torch.cuda.manual_seed_all(seed)
+        # Initialize replay memory D to capacity N (bên dưới: self.buffer)
+        # Initialize action-value function Q with random weights θ
         self.online = DuelingQNetwork(self.config).to(self.device)
+        # Initialize target action-value function Q̂ with weights θ⁻ = θ
         self.target = deepcopy(self.online).requires_grad_(False)
         self.q_net = self.online
         self.target_net = self.target
@@ -199,6 +209,10 @@ class DDQNAgent:
         with torch.no_grad():
             for target_param, online_param in zip(self.target.parameters(), self.online.parameters()):
                 target_param.data.copy_(tau * online_param.data + (1.0 - tau) * target_param.data)
+
+    def hard_update(self):
+        """Reset Q̂ = Q: chép toàn bộ θ sang θ⁻."""
+        self.target.load_state_dict(self.online.state_dict())
 
     def select_action(self, observation, step=0, eval_mode=True):
         eps = 0.0 if eval_mode else self.epsilon(step)
@@ -233,8 +247,10 @@ class DDQNAgent:
 
     def select_action_index(self, observation, epsilon=0.0):
         """ε-greedy trên một quan sát; argmax lấy chỉ số nhỏ nhất khi hòa."""
+        # With probability ε select a random action a_t
         if self.rng.random() < epsilon:
             return int(self.rng.integers(self.config.num_actions))
+        # otherwise select a_t = argmax_a Q(φ(s_t), a; θ)
         indices, _ = self._greedy(observation)
         return int(indices[0])
 
@@ -272,25 +288,32 @@ class DDQNAgent:
         return (actions[0] if single else actions), None
 
     def compute_target(self, rewards, next_observations, terminated):
-        """Double: k* = argmax Q_θ(s'), y = r + γ(1-d)·Q_tg(s', k*). DQN thường: max Q_tg(s')."""
+        """Set y_j = r_j                                  nếu episode kết thúc ở bước j+1
+                 r_j + γ max_{a'} Q̂(φ_{j+1}, a'; θ⁻)   ngược lại.
+
+        Khi double=True (mở rộng): thay max bằng Q̂(φ_{j+1}, argmax_a Q(φ_{j+1}, a; θ); θ⁻).
+        """
         with torch.no_grad():
             next_target_q = self.target(next_observations)
             if self.config.double:
-                # Mạng chính CHỌN hành động, mạng đích ĐÁNH GIÁ: giảm ước lượng quá cao.
                 best = self.online(next_observations).argmax(dim=-1, keepdim=True)
                 next_q = next_target_q.gather(1, best)
             else:
                 next_q = next_target_q.max(dim=-1, keepdim=True).values
+            # (1 - terminated) = 0 khi kết thúc -> y_j = r_j
             return rewards + self.config.gamma * (1.0 - terminated) * next_q
 
     def update(self):
-        """Một lần cập nhật: Huber trên Q(s,k) - y, cắt gradient, rồi cập nhật mềm mạng đích."""
+        """Khối [Training] của mã giả: một bước gradient rồi Q̂ = Q mỗi C bước."""
+        # Sample random minibatch of transitions (φ_j, a_j, r_j, φ_{j+1}) from D
         observations, actions, rewards, next_observations, terminated = self.buffer.sample(
             self.config.batch_size, self.device
         )
+        # Set y_j
         targets = self.compute_target(rewards, next_observations, terminated)
+        # Perform a gradient descent step on (y_j - Q(φ_j, a_j; θ))² w.r.t. θ
         q = self.online(observations).gather(1, actions.long())
-        loss = F.smooth_l1_loss(q, targets)
+        loss = F.mse_loss(q, targets)
         self.optimizer.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_norm_(
@@ -298,14 +321,11 @@ class DDQNAgent:
         )
         self.optimizer.step()
 
-        # Cập nhật mềm: θ_tg ← τ·θ + (1-τ)·θ_tg; mạng đích thay đổi chậm để đích ít dao động.
-        with torch.no_grad():
-            for parameter, target_parameter in zip(
-                self.online.parameters(), self.target.parameters()
-            ):
-                target_parameter.lerp_(parameter, self.config.tau)
-
+        # Every C steps reset Q̂ = Q
         self.update_count += 1
+        if self.update_count % self.config.target_update_interval == 0:
+            self.hard_update()
+
         metrics = {
             "loss": loss.item(), "q_mean": q.mean().item(),
             "td_error_mean": (q - targets).abs().mean().item(),
