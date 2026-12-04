@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROTOCOL = "sems-daily-v1"
 COMPATIBLE_PROTOCOLS = {"sems-daily-v1", "sac-daily-v1"}
 SCENARIOS = ("S1", "S2", "S3", "S4", "S5")
-_KNOWN_ALGOS = ("ppo", "sac", "td3", "ddqn", "dqn")
+_KNOWN_ALGOS = ("ppo", "sac", "td3", "ddqn", "dqn", "recurrent_ppo")
 
 METHOD_ORDER: Dict[str, int] = {
     "no_battery": 0,
@@ -42,6 +42,8 @@ METHOD_ORDER: Dict[str, int] = {
     "td3": 5,
     "ppo_sb3": 6,
     "ppo": 6,
+    "recurrent_ppo_custom": 6,
+    "recurrent_ppo": 6,
     "ddqn": 7,
     "ddqn_sb3": 8,
     "dqn_sb3": 8,
@@ -58,6 +60,8 @@ METHOD_LABELS: Dict[str, str] = {
     "td3": "TD3",
     "ppo_sb3": "PPO (SB3)",
     "ppo": "PPO",
+    "recurrent_ppo_custom": "Recurrent PPO (LSTM)",
+    "recurrent_ppo": "Recurrent PPO (LSTM)",
     "ddqn": "DDQN",
     "ddqn_sb3": "DDQN (SB3)",
     "dqn_sb3": "DQN (SB3)",
@@ -74,6 +78,8 @@ METHOD_COLORS: Dict[str, str] = {
     "td3": "#ec4899",
     "ppo_sb3": "#2563eb",
     "ppo": "#2563eb",
+    "recurrent_ppo_custom": "#0891b2",
+    "recurrent_ppo": "#0891b2",
     "ddqn": "#f59e0b",
     "ddqn_sb3": "#d97706",
     "dqn_sb3": "#d97706",
@@ -361,6 +367,10 @@ def episode(
         seed=seed,
         options={"day_offset": day, "initial_soc": initial_soc},
     )
+    # Chính sách có trạng thái (Recurrent PPO): xoá hidden LSTM ở đầu mỗi ngày.
+    reset_state = getattr(policy, "reset_state", None)
+    if callable(reset_state):
+        reset_state()
     base = env.unwrapped
     history: List[Dict[str, Any]] = []
     while True:
@@ -414,6 +424,9 @@ def policy_function(
         arr = np.asarray(raw_arr, dtype=np.float32).reshape(-1)
         return np.clip(arr, -1.0, 1.0).astype(np.float32)
 
+    # Chuyển tiếp reset_state để episode() xoá hidden state của mô hình hồi quy.
+    if callable(getattr(model, "reset_state", None)):
+        _predict.reset_state = model.reset_state  # type: ignore[attr-defined]
     return _predict
 
 
@@ -459,6 +472,7 @@ def load_policy_from_run(
             "sac": ("sems_rl.agents.sac", "SACAgent"),
             "td3": ("sems_rl.agents.td3", "TD3Agent"),
             "ddqn": ("sems_rl.agents.ddqn", "DDQNAgent"),
+            "recurrent_ppo": ("sems_rl.agents.recurrent_ppo", "RecurrentPPOAgent"),
         }
         mod_name, cls_name = loader_candidates.get(algo, (f"sems_rl.agents.{algo}", f"{algo.upper()}Agent"))
         try:
