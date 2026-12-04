@@ -21,6 +21,7 @@ checkpoints/
 
 *.zip
 *.pt
+!assets/ppo_demo_seed0.pt
 *.pth
 *.onnx
 

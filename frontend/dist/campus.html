@@ -48,8 +48,21 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-of
 .btn{background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px;font-weight:500}
 .btn:hover{border-color:var(--acc)}
 .seg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:var(--chip);border-radius:10px;padding:4px}
-.seg button{border:0;background:transparent;border-radius:7px;padding:7px 4px;font-size:13px;font-weight:600;color:var(--mut)}
+.seg3{grid-template-columns:repeat(3,1fr)}
+.seg5{grid-template-columns:repeat(5,minmax(0,1fr))}
+.seg button{border:0;background:transparent;border-radius:7px;padding:7px 4px;font-size:12px;font-weight:600;color:var(--mut);white-space:nowrap}
 .seg button[aria-pressed="true"]{background:var(--acc);color:var(--accfg)}
+.spdrow{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px}
+.spdpills{display:flex;gap:4px;flex-wrap:wrap}
+.spd{border:1px solid var(--line);background:var(--chip);border-radius:6px;padding:3px 7px;font-size:11.5px;font-weight:600;color:var(--mut)}
+.spd[aria-pressed="true"]{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+.envbox{display:flex;flex-direction:column;gap:6px;background:var(--chip);border-radius:10px;padding:8px 10px}
+.envrow{display:flex;gap:6px;align-items:center}
+.envrow select{flex:1;min-width:0;font:inherit;font-size:12.5px;padding:5px 7px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--fg)}
+#cmpBox{background:var(--chip);border-radius:10px;padding:8px 10px}
+#cmpChart{width:100%;height:auto;display:block;border-radius:6px}
+#ppoBox{background:var(--chip);border-radius:10px;padding:8px 10px;font-size:12px}
+#ppoBox b{color:var(--acc)}
 .lab{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);font-weight:600;margin-bottom:6px;display:flex;justify-content:space-between;align-items:baseline}
 .lab output{letter-spacing:0;font-size:13px;color:var(--fg);font-variant-numeric:tabular-nums}
 .presets{display:flex;flex-wrap:wrap;gap:6px}
@@ -127,7 +140,7 @@ input[type=range]{width:100%;accent-color:var(--acc);margin:0}
   <div id="pbody">
     <div>
       <div class="lab">Chế độ xem</div>
-      <div class="seg" role="group" aria-label="Chế độ xem">
+      <div class="seg seg3" role="group" aria-label="Chế độ xem">
         <button data-mode="orbit" aria-pressed="true">Toàn cảnh</button>
         <button data-mode="sat" aria-pressed="false">Vệ tinh</button>
         <button data-mode="walk" aria-pressed="false">Đi bộ</button>
@@ -144,10 +157,20 @@ input[type=range]{width:100%;accent-color:var(--acc);margin:0}
       </div>
     </div>
     <div>
-      <div class="lab"><span>Thời gian</span><output id="tout" for="time">15:30</output></div>
+      <div class="lab"><span>Thời gian &amp; Tốc độ demo</span><output id="tout" for="time">15:30</output></div>
       <div class="timerow">
         <input id="time" type="range" min="0" max="24" step="0.1" value="15.5" aria-label="Giờ trong ngày">
         <button id="play" class="btn" aria-pressed="false">Chạy</button>
+      </div>
+      <div class="spdrow">
+        <span style="font-size:11.5px;color:var(--mut)">Tốc độ:</span>
+        <div class="spdpills" role="group" aria-label="Tốc độ mô phỏng">
+          <button class="spd" data-spd="1" aria-pressed="true">1x</button>
+          <button class="spd" data-spd="2" aria-pressed="false">2x</button>
+          <button class="spd" data-spd="4" aria-pressed="false">4x</button>
+          <button class="spd" data-spd="8" aria-pressed="false">8x</button>
+          <button id="btnResetDay" class="spd" title="Đặt về 00:00 và chạy vòng lặp">00:00</button>
+        </div>
       </div>
     </div>
     <div class="checks">
@@ -157,11 +180,31 @@ input[type=range]{width:100%;accent-color:var(--acc);margin:0}
     </div>
     <section id="sems" aria-label="SEMS-RL">
       <div class="lab"><span>SEMS-RL · năng lượng tòa K1</span></div>
-      <div class="seg" role="group" aria-label="Chính sách điều khiển pin">
+      <div class="seg seg5" role="group" aria-label="Chính sách điều khiển pin">
         <button data-pol="none" aria-pressed="false">Không pin</button>
-        <button data-pol="sched" aria-pressed="true">Lịch tối ưu</button>
-        <button data-pol="rl" aria-pressed="false">Tác tử RL</button>
+        <button data-pol="sched" aria-pressed="true">Luật RBC</button>
+        <button data-pol="ppo" aria-pressed="false">PPO</button>
         <button data-pol="ddqn" aria-pressed="false">DDQN</button>
+        <button data-pol="rl" aria-pressed="false">RL</button>
+      </div>
+      <div class="envbox">
+        <div class="lab" style="margin-bottom:2px"><span>Môi trường thật (MicrogridBessEnv)</span><output id="envTag">S1 · Test</output></div>
+        <div class="envrow">
+          <select id="envPreset" aria-label="Chọn kịch bản hoặc tập dữ liệu">
+            <option value="S1">S1: Ngày làm việc (Test)</option>
+            <option value="S2">S2: Cuối tuần (Test)</option>
+            <option value="S3">S3: Nhiều mây PV -50% (Test)</option>
+            <option value="S4">S4: Nhiễu cảm biến (Test)</option>
+            <option value="train">Môi trường Train (255 ngày)</option>
+            <option value="val">Môi trường Val (54 ngày)</option>
+            <option value="test">Môi trường Test (56 ngày)</option>
+          </select>
+          <button id="btnRunTrial" class="btn" style="padding:5px 9px;font-size:12px">Chạy thử</button>
+        </div>
+        <div id="envDayRow" hidden>
+          <div class="lab" style="margin-bottom:2px"><span>Chọn ngày trong tập dữ liệu</span><output id="envDayOut">Ngày 0</output></div>
+          <input id="envDay" type="range" min="0" max="254" step="1" value="0" aria-label="Chọn ngày">
+        </div>
       </div>
       <div>
         <div class="lab"><span>Mức pin ban đầu (SoC 00:00)</span><output id="soc0out" for="soc0">50%</output></div>
@@ -181,10 +224,18 @@ input[type=range]{width:100%;accent-color:var(--acc);margin:0}
         <div><span>BESS</span><b id="nBess">–</b><b id="nSoc">–</b></div>
         <div><span>Lưới</span><b id="nGrid">–</b></div>
       </div>
+      <div id="ppoBox" hidden aria-live="polite">
+        <div class="lab" style="margin-bottom:3px"><span>PPO-Clip (AI liên tục)</span><output id="ppoAct">a = –</output></div>
+        <div id="ppoMsg">Đang nạp mô hình PPO...</div>
+      </div>
       <div id="ddqnBox" hidden aria-live="polite">
         <div class="lab"><span>DDQN · Q(s,k) cho 11 mức pin tại bước này</span><output id="ddqnV"></output></div>
         <div id="ddqnBars"></div>
         <p id="ddqnMsg"></p>
+      </div>
+      <div id="cmpBox">
+        <div class="lab" style="margin-bottom:4px"><span>Biểu đồ cột so sánh (tiền điện ngày)</span><output id="cmpBest">–</output></div>
+        <canvas id="cmpChart" width="640" height="190" aria-label="Biểu đồ cột so sánh thuật toán"></canvas>
       </div>
       <canvas id="semsChart" width="640" height="300" aria-label="Biểu đồ công suất PV, tải, lưới và SoC trong 96 bước"></canvas>
       <details id="rlBox">
@@ -748,9 +799,9 @@ function polRule(i,soc,pv,ld){
   if(t===2)return Math.min(SEMS.P,Math.max(0,ld-pv));       // xả giờ cao điểm, không bán ngược
   const need=ld-pv-SEMS.peak;return need>0?Math.min(SEMS.P,need):0;   // cắt đỉnh
 }
-let pol='sched',soc0=.5,rlActions=null,ddqn=null,base=null,cur=null,lastI=-1,dirty=true,semsStep=0;
-const polFn=()=>pol==='none'?polNone:pol==='sched'?polRule:pol==='ddqn'?(i)=>ddqn?ddqn.actions[i]*SEMS.P:0:(i)=>rlActions?rlActions[i]*SEMS.P:0;
-function semsCompute(){base=simulate(polNone,soc0);cur=simulate(polFn(),soc0);dirty=true;lastI=-1}
+let pol='sched',soc0=.5,rlActions=null,ddqn=null,ppoData=null,cmpItems=null,base=null,cur=null,lastI=-1,dirty=true,semsStep=0,simSpeed=1,envPreset='S1',envDay=0,serverTimeline=false;
+const polFn=()=>pol==='none'?polNone:pol==='sched'?polRule:pol==='ppo'?(i)=>ppoData?-ppoData.actions[i]*SEMS.P:0:pol==='ddqn'?(i)=>ddqn?ddqn.actions[i]*SEMS.P:0:(i)=>rlActions?rlActions[i]*SEMS.P:0;
+function semsCompute(){if(!serverTimeline){base=simulate(polNone,soc0);cur=simulate(polFn(),soc0);}dirty=true;lastI=-1}
 
 /* ----- dựng 3D: pin mặt trời, BESS, trạm điều khiển, trụ điện ----- */
 const S3={};
@@ -905,7 +956,9 @@ function renderSems(){
   S3.flows.pv.P=pv;S3.flows.bess.P=p;S3.flows.grid.P=g;S3.flows.load.P=ld;
   S3.panelMat.emissiveIntensity=.5*pv/SEMS.Ppv;
   const sc=p<-.5?0x3a7bff:p>.5?0xff9a3d:0x2fbf71;S3.stripe.emissive.setHex(sc);S3.stripe.color.setHex(sc);S3.stripe.emissiveIntensity=.2+.8*soc;
+  renderPpo(i);
   renderDdqn(i);
+  drawCmpChart();
   drawChart();
 }
 function semsUpdate(h){
@@ -924,14 +977,148 @@ function semsFrame(dt){
     f.geo.setDrawRange(0,n);f.geo.attributes.position.needsUpdate=true;f.line.material.opacity=ap<.5?.12:.38;
   }
 }
+const ENV_PRESET_MAP={
+  S1:{scenario:'S1: Ngày làm việc điển hình (Typical Weekday)',split:'test',day:0,noise:false,max:0,tag:'S1 · Test'},
+  S2:{scenario:'S2: Ngày cuối tuần (Weekend - Tải thấp, không giờ cao điểm)',split:'test',day:2,noise:false,max:0,tag:'S2 · Test'},
+  S3:{scenario:'S3: Ngày nhiều mây (Cloudy Day - PV giảm 50%)',split:'test',day:5,noise:false,max:0,tag:'S3 · Test'},
+  S4:{scenario:'S4: Thử độ bền với Nhiễu (Robustness Test - NoiseWrapper)',split:'test',day:0,noise:true,max:0,tag:'S4 · Test'},
+  train:{scenario:'S5: Tùy chọn ngày tự do (Custom Date Picker)',split:'train',day:0,noise:false,max:254,tag:'Train'},
+  val:{scenario:'S5: Tùy chọn ngày tự do (Custom Date Picker)',split:'val',day:0,noise:false,max:53,tag:'Val'},
+  test:{scenario:'S5: Tùy chọn ngày tự do (Custom Date Picker)',split:'test',day:0,noise:false,max:55,tag:'Test'}
+};
+function buildEnvPayload(policyMode){
+  const cfg=ENV_PRESET_MAP[envPreset]||ENV_PRESET_MAP.S1;
+  const day=cfg.max>0?clamp(envDay,0,cfg.max):cfg.day;
+  return {scenario:cfg.scenario,split:cfg.split,target_day:day,policy_mode:policyMode,initial_soc:soc0,apply_noise:cfg.noise};
+}
+async function apiPost(path,bodyObj){
+  const body=JSON.stringify(bodyObj);
+  const post=url=>fetch(url+path,{method:'POST',headers:{'Content-Type':'application/json'},body});
+  try{
+    const res=await post(window.location.protocol==='file:'?'http://localhost:8000':'');
+    return res;
+  }catch(e){
+    return await post('http://localhost:8000');
+  }
+}
+let simReqId=0,cmpReqId=0;
+async function loadServerPolicy(p){
+  const mode=p==='none'?'nobat':p==='sched'?'rbc':p;
+  if(!['nobat','rbc','ppo','ddqn'].includes(mode))return;
+  const id=++simReqId;
+  if(p==='ppo'){$('ppoBox').hidden=false;$('ppoMsg').textContent='Đang chạy mô hình PPO trên MicrogridBessEnv...';}
+  if(p==='ddqn'){$('ddqnBox').hidden=false;$('ddqnMsg').textContent='Đang chạy mô hình DDQN trên server...';}
+  try{
+    const res=await apiPost('/api/simulate',buildEnvPayload(mode));
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(data.detail||('HTTP '+res.status));
+    if(id!==simReqId)return;
+    data.timeline.forEach((d,k)=>{prof.pv[k]=d.p_pv_kw;prof.load[k]=d.p_load_kw;prof.price[k]=d.c_grid});
+    const kpi=data.kpi_metrics;
+    base={cost:kpi.j_nobat,peak:kpi.peak_nobat};
+    cur={
+      p:data.timeline.map(d=>-d.p_batt_kw),
+      g:data.timeline.map(d=>d.p_grid_kw),
+      socs:data.timeline.map(d=>d.soc),
+      clip:data.timeline.map(d=>d.is_clipped),
+      cost:kpi.daily_cost_j,
+      peak:kpi.peak_buy_kw,
+      sc:kpi.pv_self_consumption_pct/100,
+      efc:kpi.efc,
+      ok:96-kpi.clipped_steps
+    };
+    serverTimeline=true;
+    if(p==='ppo'){
+      ppoData={
+        actions:data.timeline.map(d=>d.ppo?d.ppo.action_raw:clamp(d.p_batt_kw/SEMS.P,-1,1)),
+        ckpt:data.ppo_checkpoint||'checkpoint mặc định'
+      };
+      $('ppoMsg').textContent='Chạy thật trên '+data.split+' ngày '+data.target_day+' · '+ppoData.ckpt;
+    }else if(p==='ddqn'){
+      ddqn={actions:data.timeline.map(d=>clamp(-d.p_batt_kw/SEMS.P,-1,1)),trace:data.timeline.map(d=>d.ddqn),grid:data.action_grid};
+      $('ddqnMsg').textContent='Quyết định thật của DDQN trên '+data.split+' ngày '+data.target_day+'. Thanh đậm = argmax Q.';
+    }
+    dirty=true;lastI=-1;semsUpdate(hour);
+  }catch(err){
+    if(id!==simReqId)return;
+    serverTimeline=false;
+    if(p==='ppo'){ppoData=null;$('ppoMsg').textContent='⚠️ Không chạy được PPO: '+err.message;}
+    if(p==='ddqn'){ddqn=null;$('ddqnBars').textContent='';$('ddqnV').textContent='';$('ddqnMsg').textContent='⚠️ Không chạy được DDQN: '+err.message;}
+    semsCompute();semsUpdate(hour);
+  }
+}
+async function loadComparison(){
+  const id=++cmpReqId;
+  try{
+    const res=await apiPost('/api/compare',buildEnvPayload('ppo'));
+    if(!res.ok)return;
+    const data=await res.json();
+    if(id!==cmpReqId||!Array.isArray(data.items))return;
+    cmpItems=data.items;
+    drawCmpChart();
+  }catch(e){}
+}
+function drawCmpChart(){
+  const cv=$('cmpChart'),g=cv.getContext('2d'),W=cv.width,H=cv.height;
+  const cs=getComputedStyle($('panel')),mut=(cs.getPropertyValue('--mut')||'#777').trim(),fg=(cs.getPropertyValue('--fg')||'#111').trim();
+  g.clearRect(0,0,W,H);
+  const items=(cmpItems&&cmpItems.length)?cmpItems:[
+    {id:'nobat',label:'Không pin',daily_cost_j:base?base.cost:0,cost_saving_pct:0},
+    {id:pol==='sched'?'rbc':pol,label:pol==='sched'?'Luật RBC':'Đang chọn',daily_cost_j:cur?cur.cost:0,cost_saving_pct:base&&base.cost?((base.cost-cur.cost)/base.cost*100):0}
+  ];
+  const maxC=Math.max(1000,...items.map(it=>it.daily_cost_j))*1.22;
+  const activeId=pol==='none'?'nobat':pol==='sched'?'rbc':pol;
+  const bestItem=items.reduce((a,b)=>b.daily_cost_j<a.daily_cost_j?b:a,items[0]);
+  $('cmpBest').textContent='Rẻ nhất: '+bestItem.label+' ('+Math.round(bestItem.daily_cost_j/1000)+'k)';
+  const L=24,R=18,T=28,Bm=38,pw=W-L-R,ph=H-T-Bm,slot=pw/items.length,bw=Math.min(78,slot*.56);
+  const cols={nobat:'#64748b',rbc:'#10b981',ppo:'#2563eb',ddqn:'#f59e0b'};
+  items.forEach((it,idx)=>{
+    const cx=L+slot*(idx+.5),x=cx-bw/2,h=Math.max(4,ph*(it.daily_cost_j/maxC)),y=T+ph-h;
+    const isAct=it.id===activeId;
+    g.fillStyle=cols[it.id]||'#3b82f6';
+    g.globalAlpha=isAct?1:.76;
+    g.fillRect(x,y,bw,h);
+    g.globalAlpha=1;
+    if(isAct){g.strokeStyle=fg;g.lineWidth=3;g.strokeRect(x-1.5,y-1.5,bw+3,h+3);}
+    g.fillStyle=fg;g.font='700 20px "Be Vietnam Pro",system-ui,sans-serif';g.textAlign='center';g.textBaseline='bottom';
+    const pctTxt=it.id==='nobat'?'':' ('+(it.cost_saving_pct>=0?'-':'+')+Math.abs(it.cost_saving_pct).toFixed(0)+'%)';
+    g.fillText(Math.round(it.daily_cost_j/1000)+'k'+pctTxt,cx,y-4);
+    g.fillStyle=isAct?fg:mut;g.font=(isAct?'700':'600')+' 20px "Be Vietnam Pro",system-ui,sans-serif';g.textBaseline='top';
+    g.fillText(it.label,cx,T+ph+8);
+  });
+}
+function renderPpo(i){
+  const box=$('ppoBox');
+  if(pol!=='ppo'){box.hidden=true;return}
+  box.hidden=false;
+  if(!ppoData){$('ppoAct').textContent='a = –';return}
+  const a=ppoData.actions[i]??0,pb=cur?cur.p[i]:0;
+  const dir=pb<-.2?'Sạc '+Math.abs(pb).toFixed(1)+' kW':pb>.2?'Xả '+pb.toFixed(1)+' kW':'Nghỉ';
+  $('ppoAct').textContent='a = '+(a>=0?'+':'')+a.toFixed(2)+' → '+dir;
+}
+function updateEnvUi(){
+  const cfg=ENV_PRESET_MAP[envPreset]||ENV_PRESET_MAP.S1;
+  $('envDayRow').hidden=cfg.max===0;
+  if(cfg.max>0){$('envDay').max=cfg.max;$('envDay').value=clamp(envDay,0,cfg.max);$('envDayOut').textContent='Ngày '+envDay+' / '+cfg.max;$('envTag').textContent=cfg.tag+' · Ngày '+envDay;}
+  else{$('envTag').textContent=cfg.tag;}
+}
 function setPol(p){
   pol=p;document.querySelectorAll('[data-pol]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.pol===p)));
+  serverTimeline=false;
   if(p==='rl'&&!rlActions)$('rlMsg').textContent='Chưa có hành động RL. Dán mảng 96 giá trị bên dưới rồi bấm Áp dụng.';
-  if(p==='ddqn')loadDdqn();
-  semsCompute();semsUpdate(hour);
+  if(['none','sched','ppo','ddqn'].includes(p)){loadServerPolicy(p);loadComparison();}
+  else{semsCompute();semsUpdate(hour);}
 }
 document.querySelectorAll('[data-pol]').forEach(b=>b.addEventListener('click',()=>setPol(b.dataset.pol)));
-$('soc0').addEventListener('input',e=>{soc0=parseInt(e.target.value,10)/100;$('soc0out').textContent=e.target.value+'%';semsCompute();semsUpdate(hour);if(pol==='ddqn')loadDdqn()});
+$('soc0').addEventListener('input',e=>{soc0=parseInt(e.target.value,10)/100;$('soc0out').textContent=e.target.value+'%';serverTimeline=false;semsCompute();semsUpdate(hour);if(['none','sched','ppo','ddqn'].includes(pol)){loadServerPolicy(pol);loadComparison();}});
+$('envPreset').addEventListener('change',e=>{envPreset=e.target.value;envDay=0;updateEnvUi();serverTimeline=false;if(['none','sched','ppo','ddqn'].includes(pol)){loadServerPolicy(pol);loadComparison();}});
+$('envDay').addEventListener('input',e=>{envDay=parseInt(e.target.value,10)||0;updateEnvUi();});
+$('envDay').addEventListener('change',()=>{serverTimeline=false;if(['none','sched','ppo','ddqn'].includes(pol)){loadServerPolicy(pol);loadComparison();}});
+$('btnRunTrial').addEventListener('click',()=>{
+  hour=0;$('time').value=0;setTime(0);
+  if(!playing){playing=true;$('play').setAttribute('aria-pressed','true');$('play').textContent='Dừng';}
+  loadServerPolicy(pol);loadComparison();
+});
 $('rlApply').addEventListener('click',()=>{
   try{
     let a=JSON.parse($('rlText').value);if(a&&a.actions)a=a.actions;
@@ -990,32 +1177,7 @@ $('rlSyncBackend')?.addEventListener('click', async () => {
     $('rlMsg').textContent = '⚠️ Không thể kết nối backend: ' + err.message + ' (Đảm bảo server.py đang chạy)';
   }
 });
-/* ---------- DDQN + Dueling (Lý Đình Sơn): phát lại quyết định thật từ /api/simulate ---------- */
-const DDQN_SCENARIO='S1: Ngày làm việc điển hình (Typical Weekday)';
-let ddqnRequest=0;
-async function loadDdqn(){
-  const id=++ddqnRequest;$('ddqnBox').hidden=false;$('ddqnMsg').textContent='Đang chạy mô hình DDQN trên server...';
-  const body=JSON.stringify({scenario:DDQN_SCENARIO,policy_mode:'ddqn',initial_soc:soc0,apply_noise:false});
-  const post=url=>fetch(url+'/api/simulate',{method:'POST',headers:{'Content-Type':'application/json'},body});
-  try{
-    let res;
-    try{res=await post(window.location.protocol==='file:'?'http://localhost:8080':'')}
-    catch(e){res=await post('http://localhost:8000')}
-    const data=await res.json().catch(()=>({}));
-    if(!res.ok)throw new Error(data.detail||('HTTP '+res.status));
-    if(id!==ddqnRequest)return;  // đã có yêu cầu mới hơn (đổi SoC ban đầu)
-    data.timeline.forEach((d,k)=>{prof.pv[k]=d.p_pv_kw;prof.load[k]=d.p_load_kw;prof.price[k]=d.c_grid});
-    // Phát lại công suất pin sau Safety Guardrail; đổi dấu vì env coi + là sạc.
-    ddqn={actions:data.timeline.map(d=>clamp(-d.p_batt_kw/SEMS.P,-1,1)),trace:data.timeline.map(d=>d.ddqn),grid:data.action_grid};
-    $('ddqnMsg').textContent='Quyết định thật của DDQN trên kịch bản S1 (dữ liệu test của server). Thanh đậm là mức được chọn = argmax Q.';
-    semsCompute();semsUpdate(hour);
-  }catch(err){
-    if(id!==ddqnRequest)return;
-    ddqn=null;$('ddqnBars').textContent='';$('ddqnV').textContent='';
-    $('ddqnMsg').textContent='⚠️ Không chạy được DDQN: '+err.message;
-    semsCompute();semsUpdate(hour);
-  }
-}
+/* ---------- DDQN + Dueling (Lý Đình Sơn): hàm hiển thị Q(s,k) ---------- */
 function renderDdqn(i){
   const box=$('ddqnBox');
   if(pol!=='ddqn'){box.hidden=true;return}
@@ -1234,7 +1396,11 @@ mini.addEventListener('click',e=>{
 $('fold').addEventListener('click',()=>{const h=$('pbody').hidden=!$('pbody').hidden;$('fold').textContent=h?'Mở rộng':'Thu gọn';$('fold').setAttribute('aria-expanded',String(!h))});
 $('time').addEventListener('input',e=>setTime(parseFloat(e.target.value)));
 let playing=false;
-$('play').addEventListener('click',()=>{playing=!playing;$('play').setAttribute('aria-pressed',String(playing));$('play').textContent=playing?'Dừng':'Chạy'});
+function setPlaying(v){playing=Boolean(v);$('play').setAttribute('aria-pressed',String(playing));$('play').textContent=playing?'Dừng':'Chạy';}
+function setSimSpeed(spd){simSpeed=Number(spd)||1;document.querySelectorAll('[data-spd]').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.spd)===simSpeed)));}
+$('play').addEventListener('click',()=>setPlaying(!playing));
+document.querySelectorAll('[data-spd]').forEach(b=>b.addEventListener('click',()=>setSimSpeed(b.dataset.spd)));
+$('btnResetDay').addEventListener('click',()=>{hour=0;$('time').value=0;setTime(0);setPlaying(true);});
 $('cLabels').addEventListener('change',e=>{labelGroup.visible=e.target.checked});
 $('cShadow').addEventListener('change',e=>{renderer.shadowMap.enabled=e.target.checked;sun.castShadow=e.target.checked;scene.traverse(o=>{if(o.material){const ms=Array.isArray(o.material)?o.material:[o.material];ms.forEach(m=>m.needsUpdate=true)}})});
 $('cPeople').addEventListener('change',e=>{peopleMesh.visible=heads.visible=e.target.checked});
@@ -1244,14 +1410,26 @@ function resize(){
 }
 addEventListener('resize',resize);resize();
 
-/* ---------- vòng lặp ---------- */
+/* ---------- vòng lặp & khởi chạy theo tham số URL ---------- */
 camera.position.set(-146,30,-3);controls.target.set(-66,9,-3);controls.update();
 setTime(15.5);setMode('orbit',true);$('hint').textContent=hints.orbit;
+(function initFromQuery(){
+  const q=new URLSearchParams(window.location.search);
+  const qEnv=q.get('env');
+  if(qEnv&&ENV_PRESET_MAP[qEnv]){envPreset=qEnv;$('envPreset').value=qEnv;}
+  updateEnvUi();
+  const qSpd=parseFloat(q.get('speed'));
+  if([1,2,4,8].includes(qSpd))setSimSpeed(qSpd);
+  const qPol=q.get('pol');
+  if(qPol&&['none','sched','ppo','ddqn','rl'].includes(qPol)){setPol(qPol);}
+  else if(window.location.protocol!=='file:'){loadServerPolicy(pol);loadComparison();}
+  if(q.get('autoplay')==='1'){hour=0;$('time').value=0;setTime(0);setPlaying(true);}
+})();
 let last=performance.now(),clock=0;
 const fwd=new THREE.Vector3();
 function frame(now){
   const dt=Math.min(.05,(now-last)/1000);last=now;clock+=dt;
-  if(playing){hour=(hour+dt*.8)%24;$('time').value=hour;setTime(hour)}
+  if(playing){hour=(hour+dt*.8*simSpeed)%24;$('time').value=hour;setTime(hour)}
   if(tw){
     tw.t+=dt;const k=ease(Math.min(1,tw.t/tw.dur));
     camera.position.lerpVectors(tw.p0,tw.p1,k);controls.target.lerpVectors(tw.t0,tw.t1,k);if(tw.t>=tw.dur)tw=null;

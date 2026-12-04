@@ -9,7 +9,13 @@ import DataTableTab from './components/DataTableTab';
 import DocModal from './components/DocModal';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('house'); // 'house' | 'dashboard' | 'table'
+  const initialParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const queryPol = initialParams?.get('pol');
+  const queryTab = initialParams?.get('tab');
+  const initialPolicy = ['ppo', 'ddqn', 'rbc', 'nobat', 'custom'].includes(queryPol) ? queryPol : 'rbc';
+  const initialTab = ['house', 'dashboard', 'table'].includes(queryTab) ? queryTab : 'house';
+
+  const [activeTab, setActiveTab] = useState(initialTab); // 'house' | 'dashboard' | 'table'
   const [isDocsOpen, setIsDocsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -19,7 +25,7 @@ export default function App() {
     scenario: 'S1: Ngày làm việc điển hình (Typical Weekday)',
     split: 'test',
     targetDay: 0,
-    policyMode: 'rbc',
+    policyMode: initialPolicy,
     initialSoc: 0.50,
     applyNoise: false,
   });
@@ -27,8 +33,9 @@ export default function App() {
   // Metadata from backend (scenarios, splits, specs)
   const [metadata, setMetadata] = useState(null);
 
-  // Current simulation result
+  // Current simulation & algorithm comparison result
   const [simResult, setSimResult] = useState(null);
+  const [comparisonItems, setComparisonItems] = useState([]);
 
   // Time scrubber current step (0 to 95)
   const [currentStep, setCurrentStep] = useState(38); // Default to 09:30 morning peak matching demo.png
@@ -76,6 +83,24 @@ export default function App() {
       if (currentStep >= (data.timeline?.length || 96)) {
         setCurrentStep(0);
       }
+
+      fetch('/api/compare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scenario: config.scenario,
+          split: config.split,
+          target_day: config.targetDay,
+          policy_mode: config.policyMode,
+          initial_soc: config.initialSoc,
+          apply_noise: config.applyNoise,
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((cmp) => {
+          if (cmp?.items) setComparisonItems(cmp.items);
+        })
+        .catch(() => {});
     } catch (err) {
       console.error('Simulation error:', err);
       setError(err.message || 'Lỗi khi gọi API mô phỏng');
@@ -107,7 +132,7 @@ export default function App() {
       {activeTab === 'house' ? (
         <div style={{ width: '100%', height: 'calc(100vh - 58px)', position: 'relative' }}>
           <iframe
-            src="/campus.html"
+            src={`/campus.html${typeof window !== 'undefined' ? window.location.search : ''}`}
             title="Khuôn viên Đại học Thủy Lợi 3D Digital Twin"
             style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
           />
@@ -157,6 +182,8 @@ export default function App() {
                 pTh={pTh}
                 currentStep={currentStep}
                 onSelectStep={(idx) => setCurrentStep(idx)}
+                comparisonItems={comparisonItems}
+                activePolicyMode={config.policyMode}
               />
             )}
 
