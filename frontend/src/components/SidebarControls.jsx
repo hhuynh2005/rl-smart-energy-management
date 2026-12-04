@@ -129,6 +129,20 @@ export default function SidebarControls({
             </div>
           </label>
 
+          <label className={`radio-card ${config.policyMode === 'ppo' ? 'active' : ''}`}>
+            <input
+              type="radio"
+              name="policy"
+              value="ppo"
+              checked={config.policyMode === 'ppo'}
+              onChange={() => setConfig({ ...config, policyMode: 'ppo' })}
+            />
+            <div>
+              <div className="radio-label-title">PPO-Clip (AI)</div>
+              <div className="radio-label-desc">Chính sách liên tục trên [-1, 1] đã huấn luyện</div>
+            </div>
+          </label>
+
           <label className={`radio-card ${config.policyMode === 'ddqn' ? 'active' : ''}`}>
             <input
               type="radio"

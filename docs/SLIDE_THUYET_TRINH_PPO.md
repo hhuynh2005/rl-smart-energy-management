@@ -4,6 +4,23 @@
 
 ---
 
+## Kịch bản Show Source Code theo thứ tự cuộn chuột từ trên xuống (`PPO_image.png` $\leftrightarrow$ Code PyTorch `custom`)
+
+Khi trình bày phần thuật toán từ [PPO_image.png](PPO_image.png), mở song song hai tệp theo đúng thứ tự cuộn từ trên xuống dưới (không cần nhảy ngược lên hay mở mã nguồn `site-packages` của thư viện):
+
+1. **Tệp 1 — Lõi thuật toán ([`sems_rl/agents/ppo.py`](../sems_rl/agents/ppo.py)):**
+   * **Cấu hình (`L30–L107`):** `PPOConfig`, `linear_lr_schedule`.
+   * **Dòng 1 (`Input: θ_0, φ_0`):** [`PolicyNetwork`](../sems_rl/agents/ppo.py#L141-L170) ($\pi_\theta$) và [`ValueNetwork`](../sems_rl/agents/ppo.py#L172-L183) ($V_\phi$) ở Phần 1; khởi tạo trong [`PPOAgent.__init__`](../sems_rl/agents/ppo.py#L311-L341) kèm `actor_optimizer` và `critic_optimizer` tách riêng.
+   * **Dòng 3 (`Thu thập D_k`):** [`RolloutBuffer.reset`](../sems_rl/agents/ppo.py#L214-L225) & [`RolloutBuffer.add`](../sems_rl/agents/ppo.py#L227-L246), kết hợp [`PPOAgent.act`](../sems_rl/agents/ppo.py#L353-L376) (trả hành động thô lưu buffer và hành động clip `[-1, 1]` gửi môi trường).
+   * **Dòng 4 & 5 (`R̂_t` và `Â_t`):** [`RolloutBuffer.compute_returns_and_advantages`](../sems_rl/agents/ppo.py#L248-L276) / [`PPOAgent.compute_returns_and_advantages`](../sems_rl/agents/ppo.py#L389-L391) (tính GAE $\hat{A}_t$ theo $V_{\phi_k}$ và $\hat{R}_t = \hat{A}_t + V_{\phi_k}(s_t)$; khi `gae_lambda = 1.0` trùng khớp tổng thưởng chiết khấu có bootstrap).
+   * **Dòng 6 (`Cập nhật θ_{k+1}` PPO-Clip + Adam):** [`PPOAgent.update_policy`](../sems_rl/agents/ppo.py#L393-L455) (`ratio = exp(log_prob - old_log_prob)`, `min(ratio * A, clamp(ratio, 1-eps, 1+eps) * A)` + kiểm tra `target_kl` + cập nhật `actor_optimizer`).
+   * **Dòng 7 (`Khớp V_φ` bằng MSE):** [`PPOAgent.update_value`](../sems_rl/agents/ppo.py#L457-L487) (`F.mse_loss(values_pred, batch.returns)` + cập nhật `critic_optimizer`).
+2. **Tệp 2 — Vòng lặp huấn luyện ([`train_ppo.py`](../train_ppo.py)):**
+   * Ngay đầu tệp là [`train_custom()`](../train_ppo.py#L54-L126), bám sát **Dòng 1 (`L61-L62`) $\to$ Dòng 2 (`L73-L74`) $\to$ Dòng 3 (`L77-L111`) $\to$ Dòng 4 & 5 (`L113-L115`) $\to$ Dòng 6 & 7 (`L117-L119`) $\to$ Dòng 8 (`L121`)**.
+   * Cuộn tiếp xuống dưới là [`train_sb3()`](../train_ppo.py#L134-L202) (bản SB3 dùng `gSDE` đã xuất số liệu chính thức trong `runs/ppo_final/`).
+
+---
+
 ## Cấu trúc 8 Slide trọng tâm (Phần Dương phụ trách)
 
 ### Slide 1: Tổng quan vai trò & Chuẩn hóa giao thức đánh giá (`sems-daily-v1`)
