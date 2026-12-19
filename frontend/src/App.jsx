@@ -132,7 +132,7 @@ export default function App() {
       {activeTab === 'house' ? (
         <div style={{ width: '100%', height: 'calc(100vh - 58px)', position: 'relative' }}>
           <iframe
-            src={`/campus.html${typeof window !== 'undefined' ? window.location.search : ''}`}
+            src={`/campus.html${typeof window !== 'undefined' ? (window.location.search ? window.location.search + '&v=3' : '?v=3') : '?v=3'}`}
             title="Khuôn viên Đại học Thủy Lợi 3D Digital Twin"
             style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
           />

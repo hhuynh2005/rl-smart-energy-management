@@ -49,7 +49,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-of
 .btn:hover{border-color:var(--acc)}
 .seg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:var(--chip);border-radius:10px;padding:4px}
 .seg3{grid-template-columns:repeat(3,1fr)}
-.seg5{grid-template-columns:repeat(5,minmax(0,1fr))}
+.seg5{grid-template-columns:repeat(4,minmax(0,1fr))}
 .seg button{border:0;background:transparent;border-radius:7px;padding:7px 4px;font-size:12px;font-weight:600;color:var(--mut);white-space:nowrap}
 .seg button[aria-pressed="true"]{background:var(--acc);color:var(--accfg)}
 .spdrow{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px}
@@ -185,6 +185,9 @@ input[type=range]{width:100%;accent-color:var(--acc);margin:0}
         <button data-pol="sched" aria-pressed="true">Luật RBC</button>
         <button data-pol="ppo" aria-pressed="false">PPO</button>
         <button data-pol="ddqn" aria-pressed="false">DDQN</button>
+        <button data-pol="sac" aria-pressed="false">SAC</button>
+        <button data-pol="td3" aria-pressed="false">TD3</button>
+        <button data-pol="recurrent_ppo" aria-pressed="false">RPPO</button>
         <button data-pol="rl" aria-pressed="false">RL</button>
       </div>
       <div class="envbox">
@@ -800,7 +803,7 @@ function polRule(i,soc,pv,ld){
   const need=ld-pv-SEMS.peak;return need>0?Math.min(SEMS.P,need):0;   // cắt đỉnh
 }
 let pol='sched',soc0=.5,rlActions=null,ddqn=null,ppoData=null,cmpItems=null,base=null,cur=null,lastI=-1,dirty=true,semsStep=0,simSpeed=1,envPreset='S1',envDay=0,serverTimeline=false;
-const polFn=()=>pol==='none'?polNone:pol==='sched'?polRule:pol==='ppo'?(i)=>ppoData?-ppoData.actions[i]*SEMS.P:0:pol==='ddqn'?(i)=>ddqn?ddqn.actions[i]*SEMS.P:0:(i)=>rlActions?rlActions[i]*SEMS.P:0;
+const polFn=()=>pol==='none'?polNone:pol==='sched'?polRule:['ppo','sac','td3','recurrent_ppo'].includes(pol)?(i)=>ppoData?-ppoData.actions[i]*SEMS.P:0:pol==='ddqn'?(i)=>ddqn?ddqn.actions[i]*SEMS.P:0:(i)=>rlActions?rlActions[i]*SEMS.P:0;
 function semsCompute(){if(!serverTimeline){base=simulate(polNone,soc0);cur=simulate(polFn(),soc0);}dirty=true;lastI=-1}
 
 /* ----- dựng 3D: pin mặt trời, BESS, trạm điều khiển, trụ điện ----- */
@@ -1001,12 +1004,17 @@ async function apiPost(path,bodyObj){
     return await post('http://localhost:8000');
   }
 }
+const SERVER_MODES=['nobat','rbc','ppo','ddqn','sac','td3','recurrent_ppo'];
+const UI_SERVER_POLS=['none','sched','ppo','ddqn','sac','td3','recurrent_ppo'];
+const CONT_AI_POLS=['ppo','sac','td3','recurrent_ppo'];
+const AI_LABELS={ppo:'PPO',sac:'SAC',td3:'TD3',recurrent_ppo:'Recurrent PPO',ddqn:'DDQN'};
 let simReqId=0,cmpReqId=0;
 async function loadServerPolicy(p){
   const mode=p==='none'?'nobat':p==='sched'?'rbc':p;
-  if(!['nobat','rbc','ppo','ddqn'].includes(mode))return;
+  if(!SERVER_MODES.includes(mode))return;
   const id=++simReqId;
-  if(p==='ppo'){$('ppoBox').hidden=false;$('ppoMsg').textContent='Đang chạy mô hình PPO trên MicrogridBessEnv...';}
+  const aiLabel=AI_LABELS[p]||p.toUpperCase();
+  if(CONT_AI_POLS.includes(p)){$('ppoBox').hidden=false;$('ppoMsg').textContent='Đang chạy mô hình '+aiLabel+' trên MicrogridBessEnv...';}
   if(p==='ddqn'){$('ddqnBox').hidden=false;$('ddqnMsg').textContent='Đang chạy mô hình DDQN trên server...';}
   try{
     const res=await apiPost('/api/simulate',buildEnvPayload(mode));
@@ -1028,12 +1036,12 @@ async function loadServerPolicy(p){
       ok:96-kpi.clipped_steps
     };
     serverTimeline=true;
-    if(p==='ppo'){
+    if(CONT_AI_POLS.includes(p)){
       ppoData={
         actions:data.timeline.map(d=>d.ppo?d.ppo.action_raw:clamp(d.p_batt_kw/SEMS.P,-1,1)),
         ckpt:data.ppo_checkpoint||'checkpoint mặc định'
       };
-      $('ppoMsg').textContent='Chạy thật trên '+data.split+' ngày '+data.target_day+' · '+ppoData.ckpt;
+      $('ppoMsg').textContent='Chạy thật '+aiLabel+' trên '+data.split+' ngày '+data.target_day+(p==='ppo'?' · '+ppoData.ckpt:'');
     }else if(p==='ddqn'){
       ddqn={actions:data.timeline.map(d=>clamp(-d.p_batt_kw/SEMS.P,-1,1)),trace:data.timeline.map(d=>d.ddqn),grid:data.action_grid};
       $('ddqnMsg').textContent='Quyết định thật của DDQN trên '+data.split+' ngày '+data.target_day+'. Thanh đậm = argmax Q.';
@@ -1042,8 +1050,8 @@ async function loadServerPolicy(p){
   }catch(err){
     if(id!==simReqId)return;
     serverTimeline=false;
-    if(p==='ppo'){ppoData=null;$('ppoMsg').textContent='⚠️ Không chạy được PPO: '+err.message;}
-    if(p==='ddqn'){ddqn=null;$('ddqnBars').textContent='';$('ddqnV').textContent='';$('ddqnMsg').textContent='⚠️ Không chạy được DDQN: '+err.message;}
+    if(CONT_AI_POLS.includes(p)){ppoData=null;$('ppoAct').textContent='a = –';$('ppoMsg').textContent='⚠️ Chưa chạy được '+aiLabel+': '+err.message;}
+    if(p==='ddqn'){ddqn=null;$('ddqnBars').textContent='';$('ddqnV').textContent='';$('ddqnMsg').textContent='⚠️ Chưa chạy được DDQN: '+err.message;}
     semsCompute();semsUpdate(hour);
   }
 }
@@ -1089,12 +1097,12 @@ function drawCmpChart(){
 }
 function renderPpo(i){
   const box=$('ppoBox');
-  if(pol!=='ppo'){box.hidden=true;return}
+  if(!CONT_AI_POLS.includes(pol)){box.hidden=true;return}
   box.hidden=false;
   if(!ppoData){$('ppoAct').textContent='a = –';return}
   const a=ppoData.actions[i]??0,pb=cur?cur.p[i]:0;
   const dir=pb<-.2?'Sạc '+Math.abs(pb).toFixed(1)+' kW':pb>.2?'Xả '+pb.toFixed(1)+' kW':'Nghỉ';
-  $('ppoAct').textContent='a = '+(a>=0?'+':'')+a.toFixed(2)+' → '+dir;
+  $('ppoAct').textContent=(AI_LABELS[pol]||pol)+' · a = '+(a>=0?'+':'')+a.toFixed(2)+' → '+dir;
 }
 function updateEnvUi(){
   const cfg=ENV_PRESET_MAP[envPreset]||ENV_PRESET_MAP.S1;
@@ -1106,14 +1114,14 @@ function setPol(p){
   pol=p;document.querySelectorAll('[data-pol]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.pol===p)));
   serverTimeline=false;
   if(p==='rl'&&!rlActions)$('rlMsg').textContent='Chưa có hành động RL. Dán mảng 96 giá trị bên dưới rồi bấm Áp dụng.';
-  if(['none','sched','ppo','ddqn'].includes(p)){loadServerPolicy(p);loadComparison();}
+  if(UI_SERVER_POLS.includes(p)){loadServerPolicy(p);loadComparison();}
   else{semsCompute();semsUpdate(hour);}
 }
 document.querySelectorAll('[data-pol]').forEach(b=>b.addEventListener('click',()=>setPol(b.dataset.pol)));
-$('soc0').addEventListener('input',e=>{soc0=parseInt(e.target.value,10)/100;$('soc0out').textContent=e.target.value+'%';serverTimeline=false;semsCompute();semsUpdate(hour);if(['none','sched','ppo','ddqn'].includes(pol)){loadServerPolicy(pol);loadComparison();}});
-$('envPreset').addEventListener('change',e=>{envPreset=e.target.value;envDay=0;updateEnvUi();serverTimeline=false;if(['none','sched','ppo','ddqn'].includes(pol)){loadServerPolicy(pol);loadComparison();}});
+$('soc0').addEventListener('input',e=>{soc0=parseInt(e.target.value,10)/100;$('soc0out').textContent=e.target.value+'%';serverTimeline=false;semsCompute();semsUpdate(hour);if(UI_SERVER_POLS.includes(pol)){loadServerPolicy(pol);loadComparison();}});
+$('envPreset').addEventListener('change',e=>{envPreset=e.target.value;envDay=0;updateEnvUi();serverTimeline=false;if(UI_SERVER_POLS.includes(pol)){loadServerPolicy(pol);loadComparison();}});
 $('envDay').addEventListener('input',e=>{envDay=parseInt(e.target.value,10)||0;updateEnvUi();});
-$('envDay').addEventListener('change',()=>{serverTimeline=false;if(['none','sched','ppo','ddqn'].includes(pol)){loadServerPolicy(pol);loadComparison();}});
+$('envDay').addEventListener('change',()=>{serverTimeline=false;if(UI_SERVER_POLS.includes(pol)){loadServerPolicy(pol);loadComparison();}});
 $('btnRunTrial').addEventListener('click',()=>{
   hour=0;$('time').value=0;setTime(0);
   if(!playing){playing=true;$('play').setAttribute('aria-pressed','true');$('play').textContent='Dừng';}
