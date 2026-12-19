@@ -9,11 +9,12 @@ Tài liệu tổng hợp thiết kế mã nguồn, quá trình tinh chỉnh trê
 | Tệp | Vai trò |
 | --- | --- |
 | [`sems_rl/experiments/protocol.py`](../sems_rl/experiments/protocol.py) | Giao thức dùng chung `sems-daily-v1` (tương thích `sac-daily-v1` của Trường): `ScenarioWrapper` (S1–S5, xử lý quan sát cuối ngày & biên phân vùng), `infer_run_identity`, `load_policy_from_run`, `episode`, `episode_metrics` (KPI Bảng 6 + điều chỉnh tồn kho), `aggregate_results`, `bootstrap_ci`, vẽ biểu đồ. |
-| [`sems_rl/agents/ppo.py`](../sems_rl/agents/ppo.py) | `PPOConfig`, `linear_lr_schedule`, `PPOAgentWrapper`, `load_ppo_model` chuẩn hóa giao diện `predict(obs, deterministic=True)` và clip hành động liên tục về `[-1, 1]`. |
+| [`sems_rl/agents/ppo.py`](../sems_rl/agents/ppo.py) | Lõi PPO-Clip tự viết bằng PyTorch (`PolicyNetwork`, `ValueNetwork`, `RolloutBuffer`, `PPOAgent` ánh xạ 1-1 với `PPO_image.png`), kèm `PPOConfig`, `linear_lr_schedule`, `PPOAgentWrapper`, `load_ppo_model` (hỗ trợ cả `.pt` và `.zip`). |
 | [`configs/ppo.yaml`](../configs/ppo.yaml) | Cấu hình PPO gốc theo Báo cáo TH2 (`[64, 64]`, `tanh`, `n_envs=4`, `n_steps=480`). |
-| [`configs/ppo_sde_stable.yaml`](../configs/ppo_sde_stable.yaml) | **Cấu hình PPO tối ưu đã chốt trên Validation** (`[256, 256]`, `tanh`, `n_envs=8`, `n_steps=480`, `batch_size=256`, `use_sde=True`, `sde_sample_freq=8`, `log_std_init=-0.7`, `normalize_reward=True`, `clip_range=0.12`, `target_kl=0.01`, `lr=1.5e-4` linear). |
+| [`configs/ppo_custom.yaml`](../configs/ppo_custom.yaml) | Cấu hình chạy bản PPO-Clip PyTorch tự viết (`backend: custom`, Gaussian chuẩn, `[256, 256]`, `n_envs=8`, `n_steps=480`). |
+| [`configs/ppo_sde_stable.yaml`](../configs/ppo_sde_stable.yaml) | **Cấu hình PPO tối ưu đã chốt trên Validation** (`backend: sb3`, `[256, 256]`, `tanh`, `n_envs=8`, `n_steps=480`, `batch_size=256`, `use_sde=True`, `sde_sample_freq=8`, `log_std_init=-0.7`, `normalize_reward=True`, `clip_range=0.12`, `target_kl=0.01`, `lr=1.5e-4` linear). |
 | [`configs/ppo_normrew.yaml`](../configs/ppo_normrew.yaml), [`configs/ppo_lowstd.yaml`](../configs/ppo_lowstd.yaml), [`configs/ppo_sde.yaml`](../configs/ppo_sde.yaml), [`configs/ppo_sde_64.yaml`](../configs/ppo_sde_64.yaml), [`configs/ppo_sde_raw.yaml`](../configs/ppo_sde_raw.yaml), [`configs/ppo_sde_960.yaml`](../configs/ppo_sde_960.yaml) | Các cấu hình đối chứng/ablation đã thử nghiệm trên tập Validation. |
-| [`train_ppo.py`](../train_ppo.py) | Huấn luyện đa seed PPO (SB3) với `DummyVecEnv`, `RecorderKVWriter` bắt toàn bộ log PPO, đánh giá định kỳ trên tập Validation để chọn `best.zip` theo `adjusted_total_cost_vnd_mean`, xuất `training.csv`, `validation.csv`, `learning_curve.png`, `metadata.json`. |
+| [`train_ppo.py`](../train_ppo.py) | Huấn luyện đa seed PPO hỗ trợ cả `--backend custom` (PyTorch tự viết theo thứ tự `PPO_image.png`) và `--backend sb3` (mặc định cho bản `gSDE` trong `runs/ppo_final`), xuất `training.csv`, `validation.csv`, `learning_curve.png`, `metadata.json`. |
 | [`evaluate_all.py`](../evaluate_all.py) | Pipeline đánh giá tổng hợp đa phương pháp (`No-battery`, `Rule-based`, `PPO`, `SAC`, `TD3`, `DDQN`), kiểm tra `protocol_fingerprint`, xuất `daily_metrics.csv`, `seed_metrics.csv`, `summary.csv`, `aggregate_savings.csv`, `report_table.md`, và bộ biểu đồ PNG. |
 | [`tests/test_ppo.py`](../tests/test_ppo.py), [`tests/test_evaluation_pipeline.py`](../tests/test_evaluation_pipeline.py) | Bộ 17 kiểm thử đơn vị và tích hợp end-to-end cho PPO, `DummyVecEnv`, biên phân vùng, DDQN (`.pt` liên tục & SB3 rời rạc), tổng hợp seed và CLI. |
 | [`docs/ppo_results/`](ppo_results) | Toàn bộ bảng CSV (`val/`, `test/`), `report_table.md`, đường cong học tập 5 seeds (`learning_curves/`) và biểu đồ PNG nhẹ được giữ trực tiếp trên Git. |
@@ -124,6 +125,12 @@ venv\Scripts\python.exe -m unittest discover -s tests -v
 
 :: 2. Huấn luyện PPO 5 seeds x 300,000 bước (chọn checkpoint mỗi 20,000 bước, khớp runs/ppo_final)
 venv\Scripts\python.exe train_ppo.py --config configs/ppo_sde_stable.yaml --eval-freq 20000 --device cpu --output runs/ppo_final
+
+:: 3. Chạy thử bản PPO-Clip PyTorch tự viết (--backend custom, ánh xạ 1-1 với PPO_image.png)
+venv\Scripts\python.exe train_ppo.py --backend custom --seeds 0 --steps 15360 --eval-freq 7680 --eval-days 5 --device cpu --output runs/ppo_custom_smoke
+
+:: 4. Khởi chạy demo 1-click website Khuôn viên Thủy Lợi 3D + PPO (tự mở trình duyệt, tốc độ 4x)
+demo_ppo.bat
 ```
 
 ### 4.2. Cắm mô hình của các thành viên khác (SAC, TD3, DDQN) vào Pipeline đánh giá chung

@@ -2,7 +2,14 @@ import React, { useState } from 'react';
 import { BarChart2, Battery, Zap, DollarSign } from 'lucide-react';
 import { getSafeChartTickIndices } from '../utils/chartHelpers';
 
-export default function AnalyticsCharts({ timeline = [], pTh = 90.0, currentStep, onSelectStep }) {
+export default function AnalyticsCharts({
+  timeline = [],
+  pTh = 90.0,
+  currentStep,
+  onSelectStep,
+  comparisonItems = [],
+  activePolicyMode = 'rbc',
+}) {
   const [hoverIndex, setHoverIndex] = useState(null);
 
   if (!timeline || timeline.length === 0) {
@@ -70,8 +77,61 @@ export default function AnalyticsCharts({ timeline = [], pTh = 90.0, currentStep
     }
   };
 
+  const barColors = {
+    nobat: '#64748B',
+    rbc: '#10B981',
+    ppo: '#2563EB',
+    ddqn: '#F59E0B',
+  };
+  const maxCmpCost = comparisonItems.length > 0 ? Math.max(1000, ...comparisonItems.map((it) => it.daily_cost_j)) : 1000;
+
   return (
     <div className="charts-grid">
+      {/* CHART 0: BIỂU ĐỒ CỘT SO SÁNH THUẬT TOÁN */}
+      {comparisonItems.length > 0 && (
+        <div className="chart-card" style={{ gridColumn: '1 / -1' }}>
+          <div className="chart-header">
+            <div className="chart-title">
+              <BarChart2 size={17} color="#2563EB" />
+              <span>0. So sánh chi phí điện 1 ngày giữa các thuật toán (Thấp hơn là tiết kiệm hơn)</span>
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${comparisonItems.length}, minmax(120px, 1fr))`, gap: '0.85rem', alignItems: 'end', padding: '0.75rem 0.5rem 0.25rem', height: 170 }}>
+            {comparisonItems.map((it) => {
+              const pctH = Math.max(12, Math.round((it.daily_cost_j / maxCmpCost) * 105));
+              const isAct = it.id === activePolicyMode;
+              const col = barColors[it.id] || '#3B82F6';
+              return (
+                <div key={it.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.3rem' }}>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#0F172A' }}>
+                    {(it.daily_cost_j / 1000).toFixed(0)}k đ
+                    {it.id !== 'nobat' && (
+                      <span style={{ marginLeft: 4, color: it.cost_saving_pct >= 0 ? '#059669' : '#DC2626' }}>
+                        ({it.cost_saving_pct >= 0 ? `-${it.cost_saving_pct.toFixed(1)}%` : `+${Math.abs(it.cost_saving_pct).toFixed(1)}%`})
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    style={{
+                      width: '56%',
+                      maxWidth: 96,
+                      height: pctH,
+                      background: col,
+                      opacity: isAct ? 1 : 0.72,
+                      borderRadius: '6px 6px 2px 2px',
+                      border: isAct ? '2px solid #0F172A' : '1px solid rgba(15,23,42,0.12)',
+                    }}
+                  />
+                  <div style={{ fontSize: '0.8rem', fontWeight: isAct ? 800 : 600, color: isAct ? '#0F172A' : '#475569' }}>
+                    {it.label}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* CHART 1: CÂN BẰNG CÔNG SUẤT */}
       <div className="chart-card">
         <div className="chart-header">

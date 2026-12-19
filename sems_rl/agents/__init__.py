@@ -8,7 +8,15 @@ from sems_rl.agents.ddqn import (
     build_action_grid,
 )
 from sems_rl.agents.ddpg import DDPGAgent, DDPGConfig, run_ddpg
-from sems_rl.agents.ppo import PPOAgentWrapper, PPOConfig, load_ppo_model
+from sems_rl.agents.ppo import (
+    PPOAgent,
+    PPOAgentWrapper,
+    PPOConfig,
+    PolicyNetwork,
+    RolloutBuffer,
+    ValueNetwork,
+    load_ppo_model,
+)
 from sems_rl.agents.recurrent_ppo import RecurrentPPOAgent, RecurrentPPOConfig
 
 __all__ = [
@@ -21,6 +29,10 @@ __all__ = [
     "DDPGConfig",
     "run_ddpg",
     "PPOConfig",
+    "PolicyNetwork",
+    "ValueNetwork",
+    "RolloutBuffer",
+    "PPOAgent",
     "PPOAgentWrapper",
     "load_ppo_model",
     "RecurrentPPOConfig",
