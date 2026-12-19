@@ -1,6 +1,7 @@
 """Double DQN với kiến trúc Dueling bằng PyTorch — phần việc của Lý Đình Sơn.
 
-Thứ tự nên đọc: DDQNConfig -> build_action_grid -> DuelingQNetwork.
+Thứ tự trong file bám theo mã giả: ReplayBuffer (D) -> DuelingQNetwork (Q, Q̂) -> DDQNAgent
+(khởi tạo -> Sampling -> Training).
 Khớp mã giả Deep Q-learning with Experience Replay (Mnih và cộng sự, 2015):
 replay memory D, mạng Q(·;θ), mạng đích Q̂(·;θ⁻) gán lại Q̂ = Q mỗi C bước,
 loss bình phương (y_j - Q(φ_j, a_j; θ))². Double (van Hasselt 2015) và Dueling
@@ -91,47 +92,7 @@ def build_action_grid(num_actions):
     return np.linspace(-1.0, 1.0, int(num_actions), dtype=np.float32)
 
 
-class DuelingQNetwork(nn.Module):
-    """Thân chung 2 lớp ẩn -> V(s) và A(s,k); Q = V + A - mean_k A.
-
-    Khi dueling=False, output_head cho thẳng Q (DQN thường) để chạy ablation.
-    """
-
-    def __init__(self, config=None, state_dim=None, num_actions=None, hidden_size=256, dueling=True):
-        super().__init__()
-        if not isinstance(config, DDQNConfig):
-            cfg_obs_dim = state_dim if state_dim is not None else (config if isinstance(config, int) else 7)
-            cfg_num_actions = num_actions if num_actions is not None else 11
-            config = DDQNConfig(
-                observation_dim=cfg_obs_dim,
-                num_actions=cfg_num_actions,
-                hidden_size=hidden_size,
-                dueling=dueling,
-            )
-        self.config = config
-        self.dueling = config.dueling
-        self.trunk = nn.Sequential(
-            nn.Linear(config.observation_dim, config.hidden_size), nn.ReLU(),
-            nn.Linear(config.hidden_size, config.hidden_size), nn.ReLU(),
-        )
-        self.value_head = nn.Linear(config.hidden_size, 1) if config.dueling else None
-        self.output_head = nn.Linear(config.hidden_size, config.num_actions)
-
-    def heads(self, observations):
-        """Trả (V, A) chưa ghép; chỉ có nghĩa với kiến trúc Dueling."""
-        if not self.dueling:
-            raise ValueError("Mạng không dùng Dueling nên không tách được V và A.")
-        features = self.trunk(observations)
-        return self.value_head(features), self.output_head(features)
-
-    def forward(self, observations):
-        if not self.dueling:
-            return self.output_head(self.trunk(observations))
-        value, advantage = self.heads(observations)
-        # Trừ trung bình A để V và A xác định duy nhất (Wang và cộng sự, công thức 9).
-        return value + advantage - advantage.mean(dim=-1, keepdim=True)
-
-
+# [Dòng 1] Replay memory D
 class ReplayBuffer:
     """[Dòng 1] Replay memory D dung lượng N; lưu (φ_t, a_t, r_t, φ_{t+1}) với a_t là chỉ số k."""
 
@@ -173,8 +134,54 @@ class ReplayBuffer:
         return tuple(torch.as_tensor(x[indices], device=device) for x in arrays)
 
 
+# [Dòng 2-3] Hàm giá trị hành động Q(·; θ): dùng cho cả mạng chính Q và mạng đích Q̂
+class DuelingQNetwork(nn.Module):
+    """Thân chung 2 lớp ẩn -> V(s) và A(s,k); Q = V + A - mean_k A.
+
+    Khi dueling=False, output_head cho thẳng Q (DQN thường) để chạy ablation.
+    """
+
+    def __init__(self, config=None, state_dim=None, num_actions=None, hidden_size=256, dueling=True):
+        super().__init__()
+        if not isinstance(config, DDQNConfig):
+            cfg_obs_dim = state_dim if state_dim is not None else (config if isinstance(config, int) else 7)
+            cfg_num_actions = num_actions if num_actions is not None else 11
+            config = DDQNConfig(
+                observation_dim=cfg_obs_dim,
+                num_actions=cfg_num_actions,
+                hidden_size=hidden_size,
+                dueling=dueling,
+            )
+        self.config = config
+        self.dueling = config.dueling
+        self.trunk = nn.Sequential(
+            nn.Linear(config.observation_dim, config.hidden_size), nn.ReLU(),
+            nn.Linear(config.hidden_size, config.hidden_size), nn.ReLU(),
+        )
+        self.value_head = nn.Linear(config.hidden_size, 1) if config.dueling else None
+        self.output_head = nn.Linear(config.hidden_size, config.num_actions)
+
+    def heads(self, observations):
+        """Trả (V, A) chưa ghép; chỉ có nghĩa với kiến trúc Dueling."""
+        if not self.dueling:
+            raise ValueError("Mạng không dùng Dueling nên không tách được V và A.")
+        features = self.trunk(observations)
+        return self.value_head(features), self.output_head(features)
+
+    def forward(self, observations):
+        if not self.dueling:
+            return self.output_head(self.trunk(observations))
+        value, advantage = self.heads(observations)
+        # Trừ trung bình A để V và A xác định duy nhất (Wang và cộng sự, công thức 9).
+        return value + advantage - advantage.mean(dim=-1, keepdim=True)
+
+
 class DDQNAgent:
     """Bộ điều khiển DDQN; predict trả hành động LIÊN TỤC giống SAC để dùng chung đánh giá."""
+
+    # ========================================================================
+    # [Dòng 1-3] Khởi tạo D, Q(θ), Q̂(θ⁻ = θ)
+    # ========================================================================
 
     def __init__(self, config=None, seed=0, device="cpu", **kwargs):
         if not isinstance(config, DDQNConfig):
@@ -206,7 +213,9 @@ class DDQNAgent:
         torch.manual_seed(seed)
         if self.device.type == "cuda":
             torch.cuda.manual_seed_all(seed)
-        # [Dòng 1] Initialize replay memory D to capacity N (bên dưới: self.buffer)
+        # [Dòng 1] Initialize replay memory D to capacity N
+        self.buffer = ReplayBuffer(self.config, seed)
+        self.replay_buffer = self.buffer
         # [Dòng 2] Initialize action-value function Q with random weights θ
         self.online = DuelingQNetwork(self.config).to(self.device)
         # [Dòng 3] Initialize target action-value function Q̂ with weights θ⁻ = θ
@@ -218,27 +227,11 @@ class DDQNAgent:
         )
         self.action_grid = build_action_grid(self.config.num_actions)
         self.rng = np.random.default_rng(seed)
-        # [Dòng 1] D: bộ nhớ vòng dung lượng N = buffer_size
-        self.buffer = ReplayBuffer(self.config, seed)
-        self.replay_buffer = self.buffer
         self.update_count = 0
 
-    def compute_epsilon(self, step):
-        return self.epsilon(step)
-
-    def soft_update(self, tau=None):
-        tau = self.config.tau if tau is None else tau
-        with torch.no_grad():
-            for target_param, online_param in zip(self.target.parameters(), self.online.parameters()):
-                target_param.data.copy_(tau * online_param.data + (1.0 - tau) * target_param.data)
-
-    def hard_update(self):
-        """[Dòng 16] Reset Q̂ = Q: chép toàn bộ θ sang θ⁻."""
-        self.target.load_state_dict(self.online.state_dict())
-
-    def select_action(self, observation, step=0, eval_mode=True):
-        eps = 0.0 if eval_mode else self.epsilon(step)
-        return self.select_action_index(observation, eps)
+    # ========================================================================
+    # [Sampling - Dòng 7-9] Chọn a_t và đổi ra lệnh để execute (vòng lặp ở train_ddqn.py)
+    # ========================================================================
 
     def epsilon(self, step):
         """[Dòng 7] ε dùng ở bước Sampling: giảm tuyến tính theo bước môi trường TOÀN CỤC, rồi giữ epsilon_end."""
@@ -248,9 +241,24 @@ class DDQNAgent:
             return c.epsilon_end  # giữ đúng giá trị, tránh sai số 1 - 0.95
         return max(c.epsilon_end, c.epsilon_start - (c.epsilon_start - c.epsilon_end) * fraction)
 
-    def action_value(self, k):
-        """[Dòng 9] Đổi chỉ số a_t = k thành lệnh liên tục để execute trong môi trường."""
-        return float(self.action_grid[int(k)])
+    def compute_epsilon(self, step):
+        return self.epsilon(step)
+
+    def select_action_index(self, observation, epsilon=0.0):
+        """ε-greedy trên một quan sát; argmax lấy chỉ số nhỏ nhất khi hòa."""
+        # [Dòng 7] With probability ε select a random action a_t
+        if self.rng.random() < epsilon:
+            return int(self.rng.integers(self.config.num_actions))
+        # [Dòng 8] otherwise select a_t = argmax_a Q(φ(s_t), a; θ)
+        indices, _ = self._greedy(observation)
+        return int(indices[0])
+
+    def _greedy(self, observation):
+        """[Dòng 8] argmax_a Q(φ, a; θ) trên mạng chính."""
+        observations, single = self._observations(observation)
+        with torch.no_grad():
+            indices = self.online(observations).argmax(dim=-1).cpu().numpy()
+        return indices, single
 
     def _observations(self, observation):
         values = np.asarray(observation, dtype=np.float32)
@@ -262,21 +270,79 @@ class DDQNAgent:
         tensor = torch.as_tensor(values, device=self.device)
         return (tensor.unsqueeze(0) if single else tensor), single
 
-    def _greedy(self, observation):
-        """[Dòng 8] argmax_a Q(φ, a; θ) trên mạng chính."""
-        observations, single = self._observations(observation)
-        with torch.no_grad():
-            indices = self.online(observations).argmax(dim=-1).cpu().numpy()
-        return indices, single
+    def select_action(self, observation, step=0, eval_mode=True):
+        eps = 0.0 if eval_mode else self.epsilon(step)
+        return self.select_action_index(observation, eps)
 
-    def select_action_index(self, observation, epsilon=0.0):
-        """ε-greedy trên một quan sát; argmax lấy chỉ số nhỏ nhất khi hòa."""
-        # [Dòng 7] With probability ε select a random action a_t
-        if self.rng.random() < epsilon:
-            return int(self.rng.integers(self.config.num_actions))
-        # [Dòng 8] otherwise select a_t = argmax_a Q(φ(s_t), a; θ)
-        indices, _ = self._greedy(observation)
-        return int(indices[0])
+    def action_value(self, k):
+        """[Dòng 9] Đổi chỉ số a_t = k thành lệnh liên tục để execute trong môi trường."""
+        return float(self.action_grid[int(k)])
+
+    # ========================================================================
+    # [Training - Dòng 12-16] Cập nhật Q(θ) và reset Q̂ = Q mỗi C bước
+    # ========================================================================
+
+    def update(self):
+        """[Dòng 12-16] Khối [Training] của mã giả: một bước gradient rồi Q̂ = Q mỗi C bước."""
+        # [Dòng 12] Sample random minibatch of transitions (φ_j, a_j, r_j, φ_{j+1}) from D
+        observations, actions, rewards, next_observations, terminated = self.buffer.sample(
+            self.config.batch_size, self.device
+        )
+        # [Dòng 13-14] Set y_j
+        targets = self.compute_target(rewards, next_observations, terminated)
+        # [Dòng 15] Perform a gradient descent step on (y_j - Q(φ_j, a_j; θ))² w.r.t. θ
+        q = self.online(observations).gather(1, actions.long())
+        loss = F.mse_loss(q, targets)
+        self.optimizer.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(
+            self.online.parameters(), max_norm=self.config.grad_clip_norm
+        )
+        self.optimizer.step()
+
+        # [Dòng 16] Every C steps reset Q̂ = Q
+        self.update_count += 1
+        if self.update_count % self.config.target_update_interval == 0:
+            self.hard_update()
+
+        metrics = {
+            "loss": loss.item(), "q_mean": q.mean().item(),
+            "td_error_mean": (q - targets).abs().mean().item(),
+        }
+        if not all(np.isfinite(value) for value in metrics.values()):
+            raise FloatingPointError(f"DDQN gặp giá trị không hữu hạn: {metrics}")
+        return LossMetrics(metrics)
+
+    def compute_target(self, rewards, next_observations, terminated):
+        """[Dòng 13-14] Set y_j = r_j                                  nếu episode kết thúc ở bước j+1
+                            r_j + γ max_{a'} Q̂(φ_{j+1}, a'; θ⁻)   ngược lại.
+
+        Khi double=True (mở rộng): thay max bằng Q̂(φ_{j+1}, argmax_a Q(φ_{j+1}, a; θ); θ⁻).
+        """
+        with torch.no_grad():
+            next_target_q = self.target(next_observations)
+            if self.config.double:
+                best = self.online(next_observations).argmax(dim=-1, keepdim=True)
+                next_q = next_target_q.gather(1, best)
+            else:
+                # [Dòng 14] max_{a'} Q̂(φ_{j+1}, a'; θ⁻)
+                next_q = next_target_q.max(dim=-1, keepdim=True).values
+            # [Dòng 13] (1 - terminated) = 0 khi kết thúc -> y_j = r_j
+            return rewards + self.config.gamma * (1.0 - terminated) * next_q
+
+    def hard_update(self):
+        """[Dòng 16] Reset Q̂ = Q: chép toàn bộ θ sang θ⁻."""
+        self.target.load_state_dict(self.online.state_dict())
+
+    def soft_update(self, tau=None):
+        tau = self.config.tau if tau is None else tau
+        with torch.no_grad():
+            for target_param, online_param in zip(self.target.parameters(), self.online.parameters()):
+                target_param.data.copy_(tau * online_param.data + (1.0 - tau) * target_param.data)
+
+    # ========================================================================
+    # Ngoài mã giả: suy luận, giải thích, lưu/nạp mô hình
+    # ========================================================================
 
     def q_values(self, observation):
         observations, _ = self._observations(observation)
@@ -310,54 +376,6 @@ class DDQNAgent:
             ])
         actions = self.action_grid[indices].reshape(-1, 1).astype(np.float32)
         return (actions[0] if single else actions), None
-
-    def compute_target(self, rewards, next_observations, terminated):
-        """[Dòng 13-14] Set y_j = r_j                                  nếu episode kết thúc ở bước j+1
-                            r_j + γ max_{a'} Q̂(φ_{j+1}, a'; θ⁻)   ngược lại.
-
-        Khi double=True (mở rộng): thay max bằng Q̂(φ_{j+1}, argmax_a Q(φ_{j+1}, a; θ); θ⁻).
-        """
-        with torch.no_grad():
-            next_target_q = self.target(next_observations)
-            if self.config.double:
-                best = self.online(next_observations).argmax(dim=-1, keepdim=True)
-                next_q = next_target_q.gather(1, best)
-            else:
-                # [Dòng 14] max_{a'} Q̂(φ_{j+1}, a'; θ⁻)
-                next_q = next_target_q.max(dim=-1, keepdim=True).values
-            # [Dòng 13] (1 - terminated) = 0 khi kết thúc -> y_j = r_j
-            return rewards + self.config.gamma * (1.0 - terminated) * next_q
-
-    def update(self):
-        """[Dòng 12-16] Khối [Training] của mã giả: một bước gradient rồi Q̂ = Q mỗi C bước."""
-        # [Dòng 12] Sample random minibatch of transitions (φ_j, a_j, r_j, φ_{j+1}) from D
-        observations, actions, rewards, next_observations, terminated = self.buffer.sample(
-            self.config.batch_size, self.device
-        )
-        # [Dòng 13-14] Set y_j
-        targets = self.compute_target(rewards, next_observations, terminated)
-        # [Dòng 15] Perform a gradient descent step on (y_j - Q(φ_j, a_j; θ))² w.r.t. θ
-        q = self.online(observations).gather(1, actions.long())
-        loss = F.mse_loss(q, targets)
-        self.optimizer.zero_grad()
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(
-            self.online.parameters(), max_norm=self.config.grad_clip_norm
-        )
-        self.optimizer.step()
-
-        # [Dòng 16] Every C steps reset Q̂ = Q
-        self.update_count += 1
-        if self.update_count % self.config.target_update_interval == 0:
-            self.hard_update()
-
-        metrics = {
-            "loss": loss.item(), "q_mean": q.mean().item(),
-            "td_error_mean": (q - targets).abs().mean().item(),
-        }
-        if not all(np.isfinite(value) for value in metrics.values()):
-            raise FloatingPointError(f"DDQN gặp giá trị không hữu hạn: {metrics}")
-        return LossMetrics(metrics)
 
     def save(self, path):
         """Lưu mạng và optimizer. Replay buffer không lưu: đây không phải resume đầy đủ."""
