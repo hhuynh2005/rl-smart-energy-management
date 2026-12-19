@@ -62,7 +62,80 @@ def get_env() -> MicrogridBessEnv:
 DEFAULT_DDQN_CHECKPOINT = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "runs", "ddqn", "ddqn_seed0", "best.pt"
 )
+DEFAULT_SAC_CHECKPOINT = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "runs", "sac", "custom_seed0", "best.pt"
+)
+DEFAULT_TD3_CHECKPOINT = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "runs", "td3", "td3_seed0", "best.pt"
+)
+DEFAULT_PPO_RUN_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "runs", "ppo", "ppo_seed0"
+)
+DEFAULT_RPPO_CHECKPOINT = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "runs", "recurrent_ppo", "recurrent_ppo_seed0", "best.pt"
+)
 _ddqn_cache: Dict[Any, Any] = {}
+_agent_cache: Dict[Any, Any] = {}
+
+
+def _load_cached_agent(cache_key: str, path: str, env_var: str, label: str, loader):
+    if not os.path.exists(path):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Chưa có checkpoint {label}: {path}. Hãy kéo file .pt/.zip về đúng đường dẫn "
+                   f"hoặc đặt biến môi trường {env_var}.",
+        )
+    stat_target = os.path.join(path, "best.zip") if os.path.isdir(path) else path
+    if not os.path.isfile(stat_target):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Thiếu file trọng số {label}: {stat_target}. Hãy đặt biến môi trường {env_var}.",
+        )
+    key = (cache_key, os.path.abspath(stat_target), os.stat(stat_target).st_mtime_ns)
+    if key not in _agent_cache:
+        try:
+            _agent_cache[key] = loader(path)
+        except Exception as error:
+            raise HTTPException(
+                status_code=404, detail=f"Không đọc được checkpoint {label} ({path}): {error}"
+            ) from error
+    return _agent_cache[key]
+
+
+def get_sac_agent():
+    from sems_rl.agents.sac import SACAgent
+
+    path = os.environ.get("SEMS_SAC_CHECKPOINT", DEFAULT_SAC_CHECKPOINT)
+    return _load_cached_agent("sac", path, "SEMS_SAC_CHECKPOINT", "SAC", lambda p: SACAgent.load(p, device="cpu"))
+
+
+def get_td3_agent():
+    from sems_rl.agents.td3 import TD3Agent
+
+    def _load(p):
+        agent = TD3Agent(state_dim=7, action_dim=1, device="cpu")
+        agent.load(p)
+        return agent
+
+    path = os.environ.get("SEMS_TD3_CHECKPOINT", DEFAULT_TD3_CHECKPOINT)
+    return _load_cached_agent("td3", path, "SEMS_TD3_CHECKPOINT", "TD3", _load)
+
+
+def get_ppo_agent():
+    from sems_rl.agents.ppo import load_ppo_model
+
+    path = os.environ.get("SEMS_PPO_RUN_DIR", DEFAULT_PPO_RUN_DIR)
+    return _load_cached_agent("ppo", path, "SEMS_PPO_RUN_DIR", "PPO", lambda p: load_ppo_model(p, device="cpu"))
+
+
+def get_rppo_agent():
+    from sems_rl.agents.recurrent_ppo import RecurrentPPOAgent
+
+    path = os.environ.get("SEMS_RPPO_CHECKPOINT", DEFAULT_RPPO_CHECKPOINT)
+    return _load_cached_agent(
+        "recurrent_ppo", path, "SEMS_RPPO_CHECKPOINT", "Recurrent PPO",
+        lambda p: RecurrentPPOAgent.load(p, device="cpu"),
+    )
 
 
 def get_ddqn_agent():
@@ -246,6 +319,10 @@ def get_scenarios():
             {"id": "nobat", "name": "Mốc đối chuẩn: No-Battery (Pin nghỉ, a=0)"},
             {"id": "rbc", "name": "Heuristic: Rule-Based Controller (Chuyên gia)"},
             {"id": "ddqn", "name": "AI: DDQN + Dueling (11 mức hành động rời rạc)"},
+            {"id": "sac", "name": "AI: SAC - Soft Actor-Critic (Nguyễn Văn Trường)"},
+            {"id": "td3", "name": "AI: TD3 - Twin Delayed DDPG (Phạm Quang Anh)"},
+            {"id": "ppo", "name": "AI: PPO - Proximal Policy Optimization (Nguyễn Tùng Dương)"},
+            {"id": "recurrent_ppo", "name": "AI: Recurrent PPO (Lý Đình Sơn)"},
             {"id": "custom", "name": "Thủ công: Interactive Custom Schedule (Sạc đêm, xả chiều)"},
         ],
         "specs": {
@@ -327,6 +404,12 @@ def simulate(req: SimulationRequest):
     ddqn_trace = []
     step_idx = 0
     ddqn_agent = get_ddqn_agent() if req.policy_mode == "ddqn" else None
+    sac_agent = get_sac_agent() if req.policy_mode == "sac" else None
+    td3_agent = get_td3_agent() if req.policy_mode == "td3" else None
+    ppo_agent = get_ppo_agent() if req.policy_mode == "ppo" else None
+    rppo_agent = get_rppo_agent() if req.policy_mode == "recurrent_ppo" else None
+    if rppo_agent is not None:
+        rppo_agent.reset_state()
 
     while True:
         if req.policy_mode == "nobat" or "No-Battery" in req.policy_mode:
@@ -338,6 +421,21 @@ def simulate(req: SimulationRequest):
             explanation = ddqn_agent.explain(obs)
             ddqn_trace.append(round_ddqn_explanation(explanation))
             action = np.array([ddqn_agent.action_value(explanation["chosen_k"])], dtype=np.float32)
+        elif sac_agent is not None:
+            # Quyết định tất định thật của SAC (Nguyễn Văn Trường).
+            action, _ = sac_agent.predict(obs, deterministic=True)
+            action = np.asarray(action, dtype=np.float32).reshape(1)
+        elif td3_agent is not None:
+            # Quyết định tất định thật của TD3 (Phạm Quang Anh).
+            action = np.asarray(td3_agent.select_action(obs, add_noise=False), dtype=np.float32).reshape(1)
+        elif ppo_agent is not None:
+            # Quyết định tất định thật của PPO (Nguyễn Tùng Dương).
+            action, _ = ppo_agent.predict(obs, deterministic=True)
+            action = np.asarray(action, dtype=np.float32).reshape(1)
+        elif rppo_agent is not None:
+            # Quyết định tất định thật của Recurrent PPO (Lý Đình Sơn).
+            action, _ = rppo_agent.predict(obs, deterministic=True)
+            action = np.asarray(action, dtype=np.float32).reshape(1)
         else:
             # Custom heuristic
             h = (step_idx * 0.25) % 24.0
