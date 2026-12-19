@@ -7,6 +7,7 @@ from sems_rl.agents.ddqn import (
     ReplayBuffer,
     build_action_grid,
 )
+from sems_rl.agents.ddpg import DDPGAgent, DDPGConfig, run_ddpg
 from sems_rl.agents.ppo import PPOAgentWrapper, PPOConfig, load_ppo_model
 from sems_rl.agents.recurrent_ppo import RecurrentPPOAgent, RecurrentPPOConfig
 
@@ -16,6 +17,9 @@ __all__ = [
     "DuelingQNetwork",
     "ReplayBuffer",
     "build_action_grid",
+    "DDPGAgent",
+    "DDPGConfig",
+    "run_ddpg",
     "PPOConfig",
     "PPOAgentWrapper",
     "load_ppo_model",
