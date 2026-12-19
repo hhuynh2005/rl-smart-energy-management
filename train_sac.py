@@ -138,6 +138,7 @@ def train_custom(settings, seed, device, run_dir, resume=False, checkpoint_freq=
         if step <= config.learning_starts:
             action = env.action_space.sample()
         else:
+        # “Đây là chỗ chương trình truyền quan sát của môi trường cho SAC để chọn hành động.”
             action, _ = model.predict(observation, deterministic=False)
         next_observation, reward, terminated, truncated, _ = env.step(action)
         # Lưu trạng thái cuối TRƯỚC reset. Chỉ terminated mới tắt bootstrap.

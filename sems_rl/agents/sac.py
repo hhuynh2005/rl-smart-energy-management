@@ -1,6 +1,8 @@
 """Soft Actor-Critic bằng PyTorch — phần việc của Nguyễn Văn Trường.
 
-Thứ tự nên đọc: SACConfig -> Actor -> Critic -> ReplayBuffer -> SACAgent.
+Đọc SACAgent từ trên xuống theo mã giả SAC: khởi tạo -> chọn lệnh -> cập nhật.
+Các lớp xây dựng mạng và bộ nhớ được đặt phía dưới lớp SACAgent.
+Vòng lặp tương tác môi trường (dòng 3, 5-10, 16-18) nằm ở train_sac.py.
 Phiên bản này dùng hai Q, hai Q đích và alpha tự điều chỉnh; không có mạng V.
 """
 
@@ -41,6 +43,190 @@ class SACConfig:
         if not 1 <= self.batch_size <= self.buffer_size or self.learning_starts < 0:
             raise ValueError("Cần 1 <= batch_size <= buffer_size và learning_starts >= 0.")
 
+
+class SACAgent:
+    """Luồng SAC theo thứ tự mã giả; predict trả kết quả cùng dạng SB3."""
+
+    def __init__(self, config=None, seed=0, device="cpu"):
+        self.config = config or SACConfig()
+        self.device = torch.device(device)
+        self.seed = seed
+        torch.manual_seed(seed)
+        if self.device.type == "cuda":
+            torch.cuda.manual_seed_all(seed)
+
+        # Dòng 1 mã giả: khởi tạo Actor, hai Critic và bộ nhớ trải nghiệm rỗng.
+        self.actor = Actor(self.config).to(self.device)
+        self.q1 = Critic(self.config).to(self.device)
+        self.q2 = Critic(self.config).to(self.device)
+        self.buffer = ReplayBuffer(self.config, seed)
+
+        # Dòng 2: sao chép hai Critic thành hai mạng đích, không học trực tiếp.
+        self.target_q1 = deepcopy(self.q1).requires_grad_(False)
+        self.target_q2 = deepcopy(self.q2).requires_grad_(False)
+
+        # Phần hỗ trợ cài đặt: alpha tự học và các optimizer của từng thành phần.
+        self.log_alpha = torch.tensor(
+            float(np.log(self.config.initial_alpha)), device=self.device, requires_grad=True
+        )
+        self.actor_optimizer = torch.optim.Adam(
+            self.actor.parameters(), lr=self.config.learning_rate
+        )
+        self.critic_optimizer = torch.optim.Adam(
+            list(self.q1.parameters()) + list(self.q2.parameters()),
+            lr=self.config.learning_rate,
+        )
+        self.alpha_optimizer = torch.optim.Adam([self.log_alpha], lr=self.config.learning_rate)
+        self.update_count = 0
+
+    # Dòng 4: chọn hành động từ trạng thái; predict gọi Actor.sample khi train.
+    def predict(self, observation, deterministic=True):
+        """Trả (action, None); một quan sát -> action shape (1,), dtype float32."""
+        values = np.asarray(observation, dtype=np.float32)
+        if values.ndim not in (1, 2) or values.shape[-1] != self.config.observation_dim:
+            raise ValueError("Quan sát phải có dạng (observation_dim,) hoặc (batch, observation_dim).")
+        if not np.isfinite(values).all():
+            raise ValueError("Quan sát chứa NaN hoặc vô cực.")
+        single = values.ndim == 1
+        observations = torch.as_tensor(values, device=self.device)
+        if single:
+            observations = observations.unsqueeze(0)
+        with torch.no_grad():
+            if deterministic:
+                actions = self.actor.deterministic_action(observations)
+            else:
+                actions, _ = self.actor.sample(observations)
+        result = actions.cpu().numpy().astype(np.float32)
+        return (result[0] if single else result), None
+
+    # Dòng 3, 5-10 thuộc train_sac.py -> train_custom:
+    # for step -> env.step -> buffer.add -> reset nếu hết episode -> gọi update.
+    # Sau warmup, mỗi bước đủ điều kiện gọi một lượt update (dòng 10).
+
+    def update(self):
+        """Dòng 11-15: lấy batch -> mục tiêu -> Critic -> Actor -> alpha -> mạng đích."""
+        # Dòng 11: lấy ngẫu nhiên một batch trải nghiệm đã lưu.
+        observations, actions, rewards, next_observations, terminated = self.buffer.sample(
+            self.config.batch_size, self.device
+        )
+
+        # Dòng 12: tính mục tiêu Bellman; xem hàm compute_target ngay sau update.
+        targets = self.compute_target(rewards, next_observations, terminated)
+
+        # Dòng 13: cập nhật hai Critic để giảm sai số bình phương so với mục tiêu.
+        q1 = self.q1(observations, actions)
+        q2 = self.q2(observations, actions)
+        critic_loss = 0.5 * (F.mse_loss(q1, targets) + F.mse_loss(q2, targets))
+        self.critic_optimizer.zero_grad()
+        critic_loss.backward()
+        self.critic_optimizer.step()
+
+        # Dòng 14: cập nhật Actor. Cố định trọng số Critic trong bước này.
+        # Giảm alpha * log_pi - Q tương đương tăng Q - alpha * log_pi trong mã giả.
+        self.q1.requires_grad_(False)
+        self.q2.requires_grad_(False)
+        policy_actions, log_probs = self.actor.sample(observations)
+        policy_q = torch.minimum(
+            self.q1(observations, policy_actions), self.q2(observations, policy_actions)
+        )
+        actor_loss = (self.alpha.detach() * log_probs - policy_q).mean()
+        self.actor_optimizer.zero_grad()
+        actor_loss.backward()
+        self.actor_optimizer.step()
+        self.q1.requires_grad_(True)
+        self.q2.requires_grad_(True)
+
+        # Bổ sung 14b: tự học alpha; mã giả tham chiếu không tách riêng bước này.
+        # detach để không cập nhật Actor lần hai.
+        alpha_loss = -(
+            self.log_alpha * (log_probs.detach() + self.config.target_entropy)
+        ).mean()
+        self.alpha_optimizer.zero_grad()
+        alpha_loss.backward()
+        self.alpha_optimizer.step()
+
+        # Dòng 15: cập nhật mềm hai mạng đích.
+        # target_mới = (1 - tau) * target_cũ + tau * Critic_mới; tau = 1 - rho.
+        with torch.no_grad():
+            for source, target in ((self.q1, self.target_q1), (self.q2, self.target_q2)):
+                for parameter, target_parameter in zip(source.parameters(), target.parameters()):
+                    target_parameter.lerp_(parameter, self.config.tau)
+
+        # Dòng 16-18: trả về train_custom để tiếp tục vòng lặp hoặc dừng đủ bước.
+        # Phần dưới chỉ tổng hợp log và kiểm tra giá trị hữu hạn.
+        self.update_count += 1
+        metrics = {
+            "critic_loss": critic_loss.item(), "actor_loss": actor_loss.item(),
+            "alpha_loss": alpha_loss.item(), "alpha": self.alpha.item(),
+            "q_mean": ((q1.mean() + q2.mean()) / 2).item(),
+        }
+        if not all(np.isfinite(value) for value in metrics.values()):
+            raise FloatingPointError(f"SAC gặp giá trị không hữu hạn: {metrics}")
+        return metrics
+
+    # Chi tiết phép tính ở dòng 12, được gọi trong update trước khi học Critic.
+    def compute_target(self, rewards, next_observations, terminated):
+        """y = r + gamma * (1 - terminated) * (min(Q1', Q2') - alpha * log pi)."""
+        with torch.no_grad():
+            next_actions, next_log_probs = self.actor.sample(next_observations)
+            next_q = torch.minimum(
+                self.target_q1(next_observations, next_actions),
+                self.target_q2(next_observations, next_actions),
+            )
+            return rewards + self.config.gamma * (1.0 - terminated) * (
+                next_q - self.alpha * next_log_probs
+            )
+
+    # Các hàm hỗ trợ alpha và lưu/nạp; không phải bước tương tác mới của mã giả.
+    @property
+    def alpha(self):
+        # Học log(alpha) thay cho alpha để alpha luôn dương.
+        return self.log_alpha.exp()
+
+    def checkpoint_state(self):
+        """Trọng số và optimizer; bộ nhớ/RNG được lưu riêng khi resume trên Colab."""
+        return {
+            "config": asdict(self.config), "seed": self.seed,
+            "actor": self.actor.state_dict(), "q1": self.q1.state_dict(),
+            "q2": self.q2.state_dict(), "target_q1": self.target_q1.state_dict(),
+            "target_q2": self.target_q2.state_dict(),
+            "log_alpha": self.log_alpha.detach().cpu(),
+            "actor_optimizer": self.actor_optimizer.state_dict(),
+            "critic_optimizer": self.critic_optimizer.state_dict(),
+            "alpha_optimizer": self.alpha_optimizer.state_dict(),
+            "update_count": self.update_count,
+        }
+
+    def save(self, path):
+        """Lưu checkpoint suy luận. Ghi tạm rồi thay thế để hạn chế file dang dở."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        torch.save(self.checkpoint_state(), temporary)
+        temporary.replace(path)
+
+    @classmethod
+    def load(cls, path, device="cpu"):
+        """Nạp mô hình để dự đoán; chỉ chứa tensor và dữ liệu cấu hình cơ bản."""
+        checkpoint = torch.load(path, map_location=device, weights_only=True)
+        return cls.from_checkpoint(checkpoint, device)
+
+    @classmethod
+    def from_checkpoint(cls, checkpoint, device="cpu"):
+        """Dùng chung khi nạp best.pt và khi khôi phục phiên huấn luyện."""
+        agent = cls(SACConfig(**checkpoint["config"]), checkpoint["seed"], device)
+        for name in ("actor", "q1", "q2", "target_q1", "target_q2"):
+            getattr(agent, name).load_state_dict(checkpoint[name])
+        with torch.no_grad():
+            agent.log_alpha.copy_(checkpoint["log_alpha"])
+        for name in ("actor_optimizer", "critic_optimizer", "alpha_optimizer"):
+            getattr(agent, name).load_state_dict(checkpoint[name])
+        agent.update_count = checkpoint["update_count"]
+        return agent
+
+
+# Các thành phần hỗ trợ bên dưới được SACAgent sử dụng khi khởi tạo và cập nhật.
+# Python đã định nghĩa xong các lớp này khi bên ngoài tạo một SACAgent.
 
 def make_mlp(input_dim, output_dim, hidden_size):
     """Mạng nhỏ, hai lớp ẩn; dùng chung cách xây dựng cho Actor và Critic."""
@@ -131,164 +317,3 @@ class ReplayBuffer:
             self.next_observations, self.terminated,
         )
         return tuple(torch.as_tensor(x[indices], device=device) for x in arrays)
-
-
-class SACAgent:
-    """Bộ điều khiển SAC; predict có cùng dạng kết quả với SB3 để dễ bàn giao."""
-
-    def __init__(self, config=None, seed=0, device="cpu"):
-        self.config = config or SACConfig()
-        self.device = torch.device(device)
-        self.seed = seed
-        torch.manual_seed(seed)
-        if self.device.type == "cuda":
-            torch.cuda.manual_seed_all(seed)
-
-        self.actor = Actor(self.config).to(self.device)
-        self.q1 = Critic(self.config).to(self.device)
-        self.q2 = Critic(self.config).to(self.device)
-        self.target_q1 = deepcopy(self.q1).requires_grad_(False)
-        self.target_q2 = deepcopy(self.q2).requires_grad_(False)
-        self.log_alpha = torch.tensor(
-            float(np.log(self.config.initial_alpha)), device=self.device, requires_grad=True
-        )
-        self.actor_optimizer = torch.optim.Adam(
-            self.actor.parameters(), lr=self.config.learning_rate
-        )
-        self.critic_optimizer = torch.optim.Adam(
-            list(self.q1.parameters()) + list(self.q2.parameters()),
-            lr=self.config.learning_rate,
-        )
-        self.alpha_optimizer = torch.optim.Adam([self.log_alpha], lr=self.config.learning_rate)
-        self.buffer = ReplayBuffer(self.config, seed)
-        self.update_count = 0
-
-    @property
-    def alpha(self):
-        # Học log(alpha) thay cho alpha để alpha luôn dương.
-        return self.log_alpha.exp()
-
-    def predict(self, observation, deterministic=True):
-        """Trả (action, None); một quan sát -> action shape (1,), dtype float32."""
-        values = np.asarray(observation, dtype=np.float32)
-        if values.ndim not in (1, 2) or values.shape[-1] != self.config.observation_dim:
-            raise ValueError("Quan sát phải có dạng (observation_dim,) hoặc (batch, observation_dim).")
-        if not np.isfinite(values).all():
-            raise ValueError("Quan sát chứa NaN hoặc vô cực.")
-        single = values.ndim == 1
-        observations = torch.as_tensor(values, device=self.device)
-        if single:
-            observations = observations.unsqueeze(0)
-        with torch.no_grad():
-            if deterministic:
-                actions = self.actor.deterministic_action(observations)
-            else:
-                actions, _ = self.actor.sample(observations)
-        result = actions.cpu().numpy().astype(np.float32)
-        return (result[0] if single else result), None
-
-    def compute_target(self, rewards, next_observations, terminated):
-        """y = r + gamma * (1 - terminated) * (min(Q1', Q2') - alpha * log pi)."""
-        with torch.no_grad():
-            next_actions, next_log_probs = self.actor.sample(next_observations)
-            next_q = torch.minimum(
-                self.target_q1(next_observations, next_actions),
-                self.target_q2(next_observations, next_actions),
-            )
-            return rewards + self.config.gamma * (1.0 - terminated) * (
-                next_q - self.alpha * next_log_probs
-            )
-
-    def update(self):
-        """Một lần cập nhật gồm Critic -> Actor -> alpha -> hai mạng đích."""
-        observations, actions, rewards, next_observations, terminated = self.buffer.sample(
-            self.config.batch_size, self.device
-        )
-
-        # 1. Critic học khớp mục tiêu Bellman; lấy min hai Q để giảm đánh giá quá cao.
-        targets = self.compute_target(rewards, next_observations, terminated)
-        q1 = self.q1(observations, actions)
-        q2 = self.q2(observations, actions)
-        critic_loss = 0.5 * (F.mse_loss(q1, targets) + F.mse_loss(q2, targets))
-        self.critic_optimizer.zero_grad()
-        critic_loss.backward()
-        self.critic_optimizer.step()
-
-        # 2. Actor muốn Q cao và vẫn giữ khám phá. Không cập nhật Critic ở bước này.
-        self.q1.requires_grad_(False)
-        self.q2.requires_grad_(False)
-        policy_actions, log_probs = self.actor.sample(observations)
-        policy_q = torch.minimum(
-            self.q1(observations, policy_actions), self.q2(observations, policy_actions)
-        )
-        actor_loss = (self.alpha.detach() * log_probs - policy_q).mean()
-        self.actor_optimizer.zero_grad()
-        actor_loss.backward()
-        self.actor_optimizer.step()
-        self.q1.requires_grad_(True)
-        self.q2.requires_grad_(True)
-
-        # 3. Điều chỉnh alpha theo entropy mục tiêu. detach để không cập nhật Actor lần hai.
-        alpha_loss = -(
-            self.log_alpha * (log_probs.detach() + self.config.target_entropy)
-        ).mean()
-        self.alpha_optimizer.zero_grad()
-        alpha_loss.backward()
-        self.alpha_optimizer.step()
-
-        # 4. Cập nhật mềm: mạng đích thay đổi chậm để mục tiêu học ít dao động hơn.
-        with torch.no_grad():
-            for source, target in ((self.q1, self.target_q1), (self.q2, self.target_q2)):
-                for parameter, target_parameter in zip(source.parameters(), target.parameters()):
-                    target_parameter.lerp_(parameter, self.config.tau)
-
-        self.update_count += 1
-        metrics = {
-            "critic_loss": critic_loss.item(), "actor_loss": actor_loss.item(),
-            "alpha_loss": alpha_loss.item(), "alpha": self.alpha.item(),
-            "q_mean": ((q1.mean() + q2.mean()) / 2).item(),
-        }
-        if not all(np.isfinite(value) for value in metrics.values()):
-            raise FloatingPointError(f"SAC gặp giá trị không hữu hạn: {metrics}")
-        return metrics
-
-    def checkpoint_state(self):
-        """Trọng số và optimizer; bộ nhớ/RNG được lưu riêng khi resume trên Colab."""
-        return {
-            "config": asdict(self.config), "seed": self.seed,
-            "actor": self.actor.state_dict(), "q1": self.q1.state_dict(),
-            "q2": self.q2.state_dict(), "target_q1": self.target_q1.state_dict(),
-            "target_q2": self.target_q2.state_dict(),
-            "log_alpha": self.log_alpha.detach().cpu(),
-            "actor_optimizer": self.actor_optimizer.state_dict(),
-            "critic_optimizer": self.critic_optimizer.state_dict(),
-            "alpha_optimizer": self.alpha_optimizer.state_dict(),
-            "update_count": self.update_count,
-        }
-
-    def save(self, path):
-        """Lưu checkpoint suy luận. Ghi tạm rồi thay thế để hạn chế file dang dở."""
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(path.name + ".tmp")
-        torch.save(self.checkpoint_state(), temporary)
-        temporary.replace(path)
-
-    @classmethod
-    def load(cls, path, device="cpu"):
-        """Nạp mô hình để dự đoán; chỉ chứa tensor và dữ liệu cấu hình cơ bản."""
-        checkpoint = torch.load(path, map_location=device, weights_only=True)
-        return cls.from_checkpoint(checkpoint, device)
-
-    @classmethod
-    def from_checkpoint(cls, checkpoint, device="cpu"):
-        """Dùng chung khi nạp best.pt và khi khôi phục phiên huấn luyện."""
-        agent = cls(SACConfig(**checkpoint["config"]), checkpoint["seed"], device)
-        for name in ("actor", "q1", "q2", "target_q1", "target_q2"):
-            getattr(agent, name).load_state_dict(checkpoint[name])
-        with torch.no_grad():
-            agent.log_alpha.copy_(checkpoint["log_alpha"])
-        for name in ("actor_optimizer", "critic_optimizer", "alpha_optimizer"):
-            getattr(agent, name).load_state_dict(checkpoint[name])
-        agent.update_count = checkpoint["update_count"]
-        return agent

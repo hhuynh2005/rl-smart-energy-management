@@ -320,13 +320,13 @@ class MicrogridBessEnv(gym.Env):
         cos_h = float(np.cos(2.0 * np.pi * h / 24.0))
 
         obs = np.array([
-            norm_soc,
-            norm_load,
-            norm_pv,
-            norm_cgrid,
-            sin_h,
-            cos_h,
-            is_weekday,
+            norm_soc,       # Mức pin
+            norm_load,      # Tải tiêu thụ
+            norm_pv,        # Điện mặt trời
+            norm_cgrid,     # Giá điện
+            sin_h,          # Mã hóa giờ bằng sin
+            cos_h,          # Mã hóa giờ bằng cos
+            is_weekday,     # Cờ loại ngày
         ], dtype=np.float32)
 
         return obs
