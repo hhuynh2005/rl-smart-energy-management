@@ -129,6 +129,20 @@ export default function SidebarControls({
             </div>
           </label>
 
+          <label className={`radio-card ${config.policyMode === 'ppo' ? 'active' : ''}`}>
+            <input
+              type="radio"
+              name="policy"
+              value="ppo"
+              checked={config.policyMode === 'ppo'}
+              onChange={() => setConfig({ ...config, policyMode: 'ppo' })}
+            />
+            <div>
+              <div className="radio-label-title">PPO-Clip (AI)</div>
+              <div className="radio-label-desc">Chính sách liên tục trên [-1, 1] đã huấn luyện</div>
+            </div>
+          </label>
+
           <label className={`radio-card ${config.policyMode === 'ddqn' ? 'active' : ''}`}>
             <input
               type="radio"
@@ -140,6 +154,62 @@ export default function SidebarControls({
             <div>
               <div className="radio-label-title">DDQN + Dueling (AI)</div>
               <div className="radio-label-desc">Chọn 1 trong 11 mức sạc/xả theo Q(s,k) đã học</div>
+            </div>
+          </label>
+
+          <label className={`radio-card ${config.policyMode === 'sac' ? 'active' : ''}`}>
+            <input
+              type="radio"
+              name="policy"
+              value="sac"
+              checked={config.policyMode === 'sac'}
+              onChange={() => setConfig({ ...config, policyMode: 'sac' })}
+            />
+            <div>
+              <div className="radio-label-title">SAC - Soft Actor-Critic (Trường)</div>
+              <div className="radio-label-desc">Điều khiển liên tục [-50, +50 kW] · cần best.pt</div>
+            </div>
+          </label>
+
+          <label className={`radio-card ${config.policyMode === 'td3' ? 'active' : ''}`}>
+            <input
+              type="radio"
+              name="policy"
+              value="td3"
+              checked={config.policyMode === 'td3'}
+              onChange={() => setConfig({ ...config, policyMode: 'td3' })}
+            />
+            <div>
+              <div className="radio-label-title">TD3 - Twin Delayed DDPG (Quang Anh)</div>
+              <div className="radio-label-desc">Điều khiển liên tục chống overestimation · cần best.pt</div>
+            </div>
+          </label>
+
+          <label className={`radio-card ${config.policyMode === 'ppo' ? 'active' : ''}`}>
+            <input
+              type="radio"
+              name="policy"
+              value="ppo"
+              checked={config.policyMode === 'ppo'}
+              onChange={() => setConfig({ ...config, policyMode: 'ppo' })}
+            />
+            <div>
+              <div className="radio-label-title">PPO - On-Policy (Dương)</div>
+              <div className="radio-label-desc">Chính sách chuẩn mực gSDE · cần best.zip</div>
+            </div>
+          </label>
+
+          <label className={`radio-card ${config.policyMode === 'recurrent_ppo' ? 'active' : ''}`}>
+            <input
+              type="radio"
+              name="policy"
+              value="recurrent_ppo"
+              checked={config.policyMode === 'recurrent_ppo'}
+              onChange={() => setConfig({ ...config, policyMode: 'recurrent_ppo' })}
+            />
+            <div>
+              <div className="radio-label-title">Recurrent PPO (Sơn)</div>
+              <div className="radio-label-desc">Chính sách có bộ nhớ chuỗi thời gian · cần best.pt</div>
             </div>
           </label>
 
@@ -245,10 +315,10 @@ export default function SidebarControls({
       <div className="note-box">
         <div className="note-title">
           <Info size={15} />
-          <span>Lưu ý BTL Môn Học:</span>
+          <span>Lưu ý checkpoint mô hình RL:</span>
         </div>
         <p className="note-desc">
-          Các thuật toán RL (SAC, TD3, PPO, DDQN) hiện do các thành viên (Trường, Quang Anh, Dương, Ly) tự code. Giao diện này phục vụ nghiệm thu môi trường và chạy thử nghiệm mốc đối chứng.
+          Giao diện đã nối sẵn API cho SAC, TD3, PPO, Recurrent PPO và DDQN. Chỉ cần đặt file trọng số (<code>best.pt</code> / <code>best.zip</code>) vào đúng thư mục <code>runs/</code> tương ứng là chạy demo trực tiếp (nếu thiếu file, server báo lỗi 404).
         </p>
       </div>
     </aside>

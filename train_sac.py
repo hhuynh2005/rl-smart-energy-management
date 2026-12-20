@@ -147,6 +147,7 @@ def train_custom(settings, seed, device, run_dir, resume=False, checkpoint_freq=
         if step <= config.learning_starts:
             action = env.action_space.sample()
         else:
+        # “Đây là chỗ chương trình truyền quan sát của môi trường cho SAC để chọn hành động.”
             action, _ = model.predict(observation, deterministic=False)
 
         # [MÃ GIẢ DÒNG 5 & 6]: Execute a in env; Observe next state s', reward r, done d

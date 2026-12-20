@@ -40,13 +40,14 @@ METHOD_ORDER: Dict[str, int] = {
     "td3_custom": 4,
     "td3_sb3": 5,
     "td3": 5,
-    "ppo_sb3": 6,
-    "ppo": 6,
-    "recurrent_ppo_custom": 6,
-    "recurrent_ppo": 6,
-    "ddqn": 7,
-    "ddqn_sb3": 8,
-    "dqn_sb3": 8,
+    "ppo_custom": 6,
+    "ppo_sb3": 7,
+    "ppo": 7,
+    "recurrent_ppo_custom": 7,
+    "recurrent_ppo": 7,
+    "ddqn": 8,
+    "ddqn_sb3": 9,
+    "dqn_sb3": 9,
 }
 
 METHOD_LABELS: Dict[str, str] = {
@@ -58,6 +59,7 @@ METHOD_LABELS: Dict[str, str] = {
     "td3_custom": "TD3 (Custom)",
     "td3_sb3": "TD3 (SB3)",
     "td3": "TD3",
+    "ppo_custom": "PPO (Custom)",
     "ppo_sb3": "PPO (SB3)",
     "ppo": "PPO",
     "recurrent_ppo_custom": "Recurrent PPO (LSTM)",
@@ -76,7 +78,8 @@ METHOD_COLORS: Dict[str, str] = {
     "td3_custom": "#ec4899",
     "td3_sb3": "#db2777",
     "td3": "#ec4899",
-    "ppo_sb3": "#2563eb",
+    "ppo_custom": "#2563eb",
+    "ppo_sb3": "#1d4ed8",
     "ppo": "#2563eb",
     "recurrent_ppo_custom": "#0891b2",
     "recurrent_ppo": "#0891b2",
@@ -466,9 +469,10 @@ def load_policy_from_run(
         discrete_k = int(num_discrete or 11) if algo in ("dqn", "ddqn") else None
         return policy_function(model=model, num_discrete_actions=discrete_k), label
 
-    # 3. Các mô hình PyTorch tự viết (.pt): SAC, TD3, DDQN
+    # 3. Các mô hình PyTorch tự viết (.pt): PPO, SAC, TD3, DDQN
     if (run_path / "best.pt").is_file():
         loader_candidates = {
+            "ppo": ("sems_rl.agents.ppo", "PPOAgent"),
             "sac": ("sems_rl.agents.sac", "SACAgent"),
             "td3": ("sems_rl.agents.td3", "TD3Agent"),
             "ddqn": ("sems_rl.agents.ddqn", "DDQNAgent"),
